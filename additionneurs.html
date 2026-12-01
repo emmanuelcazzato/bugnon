@@ -1,0 +1,2219 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2933'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23ff8a1f'/%3E%3C/svg%3E" />
+<title>Additionneurs binaires en 3D — demi-additionneur, additionneur complet, additionneur 4 bits</title>
+
+<!--
+  ===========================================================================
+  Visualisation 3D interactive : demi-additionneur (half adder) et
+  additionneur complet (full adder).
+  - Three.js chargé depuis un CDN (import map ci-dessous) : une connexion
+    internet est nécessaire au premier chargement.
+  - Tout le reste (géométrie, textures, interface) est généré dans ce fichier.
+
+  Conventions visuelles (les mêmes que dans le cours) :
+    fil ORANGE = 1, fil GRIS FONCÉ = 0, sortie VERTE = 1.
+    Point sur un fil = connexion ; petit pont = deux fils qui se croisent
+    sans être reliés.
+  ===========================================================================
+-->
+
+<style>
+  /* ---------------------------------------------------------------------
+     1. Variables de thème (ambiance « cahier de laboratoire »)
+     --------------------------------------------------------------------- */
+  :root {
+    --paper: #f6f3ec;
+    --card: #ffffff;
+    --ink: #1f2933;
+    --muted: #66717e;
+    --line: #e5dfd3;
+    --one: #f2851d;        /* signal à 1 : orange */
+    --one-soft: #fff1e2;
+    --zero: #3b4350;       /* signal à 0 : gris foncé */
+    --green: #1faa52;      /* sortie à 1 */
+    --green-soft: #e3f6ea;
+    --radius: 14px;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: var(--sans);
+    color: var(--ink);
+    background: var(--paper);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------------------------------------------------------------------
+     2. Mise en page : en-tête + vue 3D + panneau latéral
+     --------------------------------------------------------------------- */
+  #app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+  }
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.65);
+  }
+  header .logo {
+    width: 38px; height: 38px; border-radius: 10px;
+    display: grid; place-items: center;
+    background: var(--ink); color: #fff;
+    font: 700 14px var(--mono); letter-spacing: -0.04em;
+    flex: none;
+  }
+  header .logo span { color: var(--one); }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  header p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  header .spacer { flex: 1; }
+  header .legend-mini { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  header .legend-mini i { display: inline-block; width: 18px; height: 5px; border-radius: 3px; vertical-align: middle; margin-right: 5px; }
+
+  #viewport { position: relative; overflow: hidden; min-height: 0; background: var(--paper); }
+  #viewport > canvas { display: block; touch-action: none; }
+
+  #panel {
+    overflow-y: auto;
+    padding: 16px;
+    border-left: 1px solid var(--line);
+    background: #faf8f3;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Petits écrans : la vue 3D passe au-dessus, le panneau en dessous */
+  @media (max-width: 980px) {
+    #app { grid-template-columns: 1fr; grid-template-rows: auto 58vh auto; height: auto; min-height: 100vh; }
+    #viewport { min-height: 340px; }
+    #panel { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+    header .legend-mini { display: none; }
+  }
+  @media (max-width: 560px) {
+    header { padding: 10px 14px; }
+    header p { display: none; }
+    #hint .desktop { display: none; }
+  }
+  @media (min-width: 561px) { #hint .touch { display: none; } }
+  @media (max-width: 560px) {
+    .tag { font-size: 12px; padding: 2px 4px 2px 7px; gap: 4px; }
+    .tag .bit { font-size: 11.5px; min-width: 18px; padding: 1px 5px; }
+    .tag .cap { display: none; }
+    .chip { font-size: 9.5px; padding: 1px 5px; }
+    #toolbar .tbtn { padding: 6px 9px; font-size: 11.5px; }
+  }
+
+  /* ---------------------------------------------------------------------
+     3. Éléments superposés à la vue 3D
+     --------------------------------------------------------------------- */
+  #toolbar { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; z-index: 5; flex-wrap: wrap; justify-content: flex-end; }
+  .tbtn {
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 7px 11px;
+    font: 600 12.5px var(--sans);
+    color: var(--ink);
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(31, 41, 51, 0.06);
+  }
+  .tbtn:hover { background: #fff; border-color: #d4ccbc; }
+  .tbtn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  #hint {
+    position: absolute; left: 12px; bottom: 12px; z-index: 5;
+    font-size: 12px; color: var(--muted);
+    background: rgba(255, 255, 255, 0.88);
+    padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line);
+  }
+  #hint kbd {
+    font: 600 11px var(--mono); padding: 1px 5px; border-radius: 4px;
+    background: #f1eee7; border: 1px solid #ddd6c8;
+  }
+
+  #tooltip {
+    position: absolute; z-index: 10; pointer-events: none;
+    max-width: 270px;
+    background: #1f2933; color: #fff;
+    font-size: 12.5px; line-height: 1.45;
+    padding: 9px 11px; border-radius: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+    opacity: 0; transform: translate(14px, 14px);
+    transition: opacity 0.12s;
+  }
+  #tooltip.show { opacity: 1; }
+  #tooltip .t { font-weight: 700; margin-bottom: 3px; }
+  #tooltip .k1 { color: #ffb36b; font-weight: 700; }
+  #tooltip .k0 { color: #aab4c0; font-weight: 700; }
+
+  #loading {
+    position: absolute; inset: 0; z-index: 20;
+    display: grid; place-items: center; text-align: center;
+    background: var(--paper); color: var(--muted); font-size: 14px; line-height: 1.6;
+  }
+
+  /* Étiquettes 3D (CSS2DRenderer) */
+  #labels { position: absolute; top: 0; left: 0; pointer-events: none; }
+  .tag {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 6px 4px 10px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    box-shadow: 0 2px 8px rgba(31, 41, 51, 0.10);
+    font: 800 15px var(--sans);
+    color: var(--ink);
+    white-space: nowrap;
+    user-select: none;
+  }
+  .tag.in { pointer-events: auto; cursor: pointer; }
+  .tag .cap { font-weight: 500; font-size: 11px; color: var(--muted); }
+  .tag .bit {
+    font: 700 14px var(--mono);
+    min-width: 24px; text-align: center;
+    padding: 2px 7px; border-radius: 999px;
+    background: #e8ebee; color: var(--zero);
+    transition: background 0.25s, color 0.25s;
+  }
+  .tag.in.on { border-color: var(--one); }
+  .tag.in.on .bit { background: var(--one); color: #fff; }
+  .tag.out.on { border-color: var(--green); }
+  .tag.out.on .bit { background: var(--green); color: #fff; }
+  .chip {
+    font: 600 11.5px var(--mono);
+    padding: 2px 8px; border-radius: 6px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #d9d3c6; color: var(--zero);
+    white-space: nowrap;
+    transition: background 0.25s, border-color 0.25s;
+  }
+  .chip b { font-weight: 800; }
+  .chip.on { background: var(--one-soft); border-color: var(--one); color: #9a4a06; }
+
+  /* ---------------------------------------------------------------------
+     4. Panneau latéral
+     --------------------------------------------------------------------- */
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 12px; background: #ece7dc; }
+  .tabs button {
+    appearance: none; border: 0; background: transparent; cursor: pointer;
+    padding: 9px 6px; border-radius: 9px;
+    font: 700 12.5px var(--sans); line-height: 1.2; color: var(--muted);
+  }
+  .tabs button small { display: block; font-weight: 500; font-size: 11px; opacity: 0.8; margin-top: 1px; }
+  .tabs button[aria-selected="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+
+  .lead { margin: 2px 2px 0; font-size: 13.5px; line-height: 1.5; color: #3e4955; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .card h2 {
+    margin: 0 0 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+  }
+  .hint { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 11.5px; color: #9aa3ad; }
+
+  .io-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; }
+  .io {
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+    padding: 10px 6px; border-radius: 12px;
+    border: 1px solid var(--line); background: #fcfbf8;
+    font: inherit; color: inherit;
+  }
+  button.io { cursor: pointer; transition: transform 0.1s, background 0.2s, border-color 0.2s; }
+  button.io:hover { border-color: #d4ccbc; }
+  button.io:active { transform: scale(0.97); }
+  .io .nm { font-weight: 800; font-size: 18px; text-align: center; line-height: 1.1; }
+  .io .nm small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+  .io .bit { font: 700 26px var(--mono); line-height: 1; color: var(--zero); }
+  .io .track { width: 44px; height: 24px; border-radius: 999px; background: #d5d9de; position: relative; transition: background 0.2s; }
+  .io .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: left 0.2s; }
+  .io.in.on { border-color: var(--one); background: #fff8f0; }
+  .io.in.on .track { background: var(--one); }
+  .io.in.on .knob { left: 23px; }
+  .io.in.on .bit { color: var(--one); }
+  .io.out .led { width: 22px; height: 22px; border-radius: 50%; background: #d6e1d9; box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.12); transition: 0.25s; }
+  .io.out.on { border-color: var(--green); background: #f1fbf5; }
+  .io.out.on .led { background: var(--green); box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.18), 0 0 14px rgba(34, 197, 94, 0.7); }
+  .io.out.on .bit { color: var(--green); }
+
+  .status { text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #e5f5ea; color: #15803d; }
+  .status.busy { background: #fff0e0; color: #c2410c; }
+  .status.busy::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; animation: blink 0.9s infinite; }
+  @keyframes blink { 50% { opacity: 0.2; } }
+
+  .reading { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f7f5f0; font-size: 13.5px; line-height: 1.55; }
+  .reading .calc { font-family: var(--mono); font-size: 14px; }
+  .reading .calc b { font-size: 15px; }
+  .reading .binline { margin-top: 6px; display: flex; align-items: flex-start; gap: 8px; }
+  .bn { display: inline-flex; gap: 3px; vertical-align: top; margin: 0 2px; }
+  .bn .d { display: inline-flex; flex-direction: column; align-items: center; min-width: 26px; }
+  .bn .d b { font: 800 17px var(--mono); padding: 0 6px; border-radius: 6px; background: #eceff2; }
+  .bn .d b.on { background: var(--green); color: #fff; }
+  .bn .d i { font-style: normal; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+  .reading .shown { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+  .reading .shown.ok { color: #15803d; }
+
+  .eq { padding: 7px 0; border-bottom: 1px dashed var(--line); font-family: var(--mono); font-size: 13.5px; }
+  .eq:last-of-type { border-bottom: 0; }
+  .eq .lhs { font-weight: 800; }
+  .eq .sub { color: var(--muted); margin-top: 2px; }
+  .eq .v1 { color: var(--one); font-weight: 800; }
+  .eq .v0 { color: var(--zero); font-weight: 700; }
+  .eq .res { display: inline-block; min-width: 20px; text-align: center; border-radius: 5px; padding: 0 5px; background: #eceff2; color: var(--zero); font-weight: 800; }
+  .eq .res.on { background: var(--green); color: #fff; }
+  .symlegend { margin: 10px 0 0; font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .symlegend b { font: 800 13px var(--mono); color: var(--ink); margin-right: 3px; }
+
+  table.tt { width: 100%; border-collapse: separate; border-spacing: 0; font: 14px var(--mono); text-align: center; }
+  .tt th { font: 800 13px var(--sans); padding: 7px 4px; background: #f2efe8; }
+  .tt th:first-child { border-top-left-radius: 8px; }
+  .tt th:last-child { border-top-right-radius: 8px; }
+  .tt th.o { background: #e2ddd2; }
+  .tt td { padding: 5px 4px; border-top: 1px solid #f0ece4; cursor: pointer; transition: background 0.2s; }
+  .tt .sep { border-left: 2px solid var(--ink); }
+  .tt tbody tr:hover td { background: #faf5ec; }
+  .tt tr.current td { background: #fff0e0; font-weight: 800; }
+  .tt tr.current td.i.one { color: var(--one); }
+  .tt tr.current td.o.one { background: var(--green); color: #fff; }
+  .tt-foot { display: flex; gap: 8px; margin-top: 10px; }
+
+  .btn {
+    flex: 1;
+    appearance: none; cursor: pointer;
+    padding: 9px 12px; border-radius: 10px;
+    border: 1px solid var(--ink); background: var(--ink); color: #fff;
+    font: 700 13px var(--sans);
+  }
+  .btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
+  .btn[aria-pressed="true"] { background: var(--one); border-color: var(--one); }
+
+  .setting { display: flex; align-items: center; gap: 10px; font-size: 13px; margin: 6px 0; }
+  .setting input[type="range"] { flex: 1; accent-color: var(--one); }
+  .setting output { font: 700 12.5px var(--mono); min-width: 38px; text-align: right; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 8px 0; cursor: pointer; }
+  .check input { accent-color: var(--one); width: 16px; height: 16px; }
+  .check.disabled { opacity: 0.45; }
+
+  .legend { display: grid; gap: 7px; font-size: 12.5px; color: #4a5562; }
+  .legend .sw { display: inline-block; width: 26px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
+  .legend .sw.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--zero); margin: 0 16px 0 8px; }
+  .legend .sw.led { width: 12px; height: 12px; border-radius: 50%; background: var(--green); margin: 0 14px 0 7px; box-shadow: 0 0 8px rgba(34, 197, 94, 0.7); }
+  .kbd-list { font-size: 12px; color: var(--muted); line-height: 1.8; }
+  [hidden] { display: none !important; }
+
+  /* Additionneur 4 bits : nombres A et B, bits, addition posée, exemples */
+  .nib { padding: 6px 0 10px; }
+  .nib + .nib { border-top: 1px dashed var(--line); padding-top: 10px; }
+  .nib-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .nib-head .nm { font: 800 18px var(--sans); }
+  .nib-head .dec { font: 700 15px var(--mono); color: var(--muted); }
+  .nib-head .step { margin-left: auto; display: flex; gap: 4px; }
+  .step button { width: 32px; height: 28px; border-radius: 8px; border: 1px solid var(--line); background: #fff; font: 800 16px var(--sans); color: var(--ink); cursor: pointer; }
+  .step button:hover { border-color: #d4ccbc; }
+  .bits { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .bits.five { grid-template-columns: repeat(5, 1fr); }
+  .bitbtn, .ledcell {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 7px 0; border-radius: 10px; border: 1px solid var(--line); background: #fcfbf8;
+    font: inherit; color: inherit;
+  }
+  .bitbtn { cursor: pointer; transition: transform 0.1s, background 0.2s, border-color 0.2s; }
+  .bitbtn:active { transform: scale(0.96); }
+  .bitbtn i, .ledcell i { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+  .bitbtn b, .ledcell b { font: 800 22px var(--mono); color: var(--zero); line-height: 1; }
+  .bitbtn.on { border-color: var(--one); background: #fff8f0; }
+  .bitbtn.on b { color: var(--one); }
+  .ledcell .led { width: 16px; height: 16px; border-radius: 50%; background: #d6e1d9; transition: 0.25s; }
+  .ledcell.on { border-color: var(--green); background: #f1fbf5; }
+  .ledcell.on .led { background: var(--green); box-shadow: 0 0 10px rgba(34, 197, 94, 0.75); }
+  .ledcell.on b { color: var(--green); }
+  .posee { margin-top: 12px; display: grid; grid-template-columns: 62px repeat(5, 26px) 1fr; row-gap: 3px; align-items: center; font: 700 17px var(--mono); }
+  .posee .w { font: 600 10px var(--sans); color: #a3a9b1; text-align: center; }
+  .posee .lab { font: 600 12px var(--sans); color: var(--muted); }
+  .posee .d { text-align: center; }
+  .posee .c { text-align: center; color: var(--one); font-size: 13px; font-weight: 800; }
+  .posee .line { grid-column: 1 / -1; border-top: 2px solid var(--ink); margin: 2px 0; }
+  .posee .s.one { color: var(--green); }
+  .posee .dec { font: 600 12.5px var(--sans); color: var(--muted); padding-left: 10px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ex { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fcfbf8; font: 600 12.5px var(--sans); color: var(--ink); cursor: pointer; }
+  .ex:hover { border-color: var(--one); background: #fff8f0; }
+
+  .kbd-list kbd { font: 600 11px var(--mono); padding: 1px 5px; border-radius: 4px; background: #f1eee7; border: 1px solid #ddd6c8; color: var(--ink); }
+</style>
+
+<!-- Three.js (dernière version au moment de l'écriture : r187) via import map -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+
+<body>
+<div id="app">
+  <!-- ======================= En-tête ======================= -->
+  <header>
+    <div class="logo">1+1<span>=</span></div>
+    <div>
+      <h1>Additionneurs binaires en 3D</h1>
+      <p>Architecture des ordinateurs · des portes logiques à l'addition</p>
+    </div>
+    <div class="spacer"></div>
+    <div class="legend-mini">
+      <span><i style="background:var(--one)"></i>fil à 1</span>
+      <span><i style="background:var(--zero)"></i>fil à 0</span>
+      <span><i style="background:var(--green)"></i>sortie à 1</span>
+    </div>
+  </header>
+
+  <!-- ======================= Vue 3D ======================= -->
+  <main id="viewport">
+    <div id="loading">Chargement de la scène 3D…</div>
+    <div id="toolbar">
+      <button class="tbtn" id="btnOverview" title="Voir les deux circuits (touche O)">Vue d'ensemble</button>
+      <button class="tbtn" id="btnRecenter" title="Recentrer sur le circuit actif (touche R)">Recentrer</button>
+    </div>
+    <div id="hint">
+      <span class="desktop">Glisser : tourner · Molette : zoomer · Clic droit : déplacer · Clic sur un interrupteur : basculer · <kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd></span>
+      <span class="touch">1 doigt : tourner · 2 doigts : zoomer · Touche un interrupteur</span>
+    </div>
+    <div id="tooltip"></div>
+  </main>
+
+  <!-- ======================= Panneau ======================= -->
+  <aside id="panel">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-circuit="half" aria-selected="true">Demi-additionneur<small>A + B</small></button>
+      <button role="tab" data-circuit="full" aria-selected="false">Additionneur complet<small>A + B + C<sub>in</sub></small></button>
+      <button role="tab" data-circuit="add4" aria-selected="false">Additionneur 4&nbsp;bits<small>4 complets en chaîne</small></button>
+    </div>
+    <p class="lead" id="lead"></p>
+
+    <section class="card" data-mode="single">
+      <h2>Entrées <span class="hint">clic ou touches A, B, C</span></h2>
+      <div class="io-grid" id="inputs"></div>
+    </section>
+
+    <section class="card" data-mode="single">
+      <h2>Sorties <span class="status">stable</span></h2>
+      <div class="io-grid" id="outputs"></div>
+      <div class="reading" id="reading"></div>
+    </section>
+
+    <section class="card" data-mode="single">
+      <h2>Équations</h2>
+      <div id="equations"></div>
+      <p class="symlegend"><span><b>⊕</b> XOR (ou exclusif)</span><span><b>·</b> AND (ET)</span><span><b>+</b> OR (OU)</span></p>
+    </section>
+
+    <section class="card" data-mode="single">
+      <h2>Table de vérité <span class="hint">clic sur une ligne</span></h2>
+      <table class="tt" id="truth"></table>
+      <div class="tt-foot">
+        <button class="btn js-auto" data-label="▶ Parcourir la table" aria-pressed="false">▶ Parcourir la table</button>
+        <button class="btn ghost js-reset">Tout à 0</button>
+      </div>
+    </section>
+
+    <!-- Cartes propres à l'additionneur 4 bits -->
+    <section class="card" data-mode="add4" hidden>
+      <h2>Entrées <span class="hint">clic sur un bit · touches A et B : +1</span></h2>
+      <div id="nibbles"></div>
+    </section>
+    <section class="card" data-mode="add4" hidden>
+      <h2>Résultat <span class="status">stable</span></h2>
+      <div class="bits five" id="sum4"></div>
+      <div class="reading" id="reading4"></div>
+      <div class="posee" id="posee"></div>
+    </section>
+    <section class="card" data-mode="add4" hidden>
+      <h2>Exemples <span class="hint">clic pour charger</span></h2>
+      <div class="examples" id="examples"></div>
+      <div class="tt-foot">
+        <button class="btn js-auto" data-label="▶ Enchaîner les exemples" aria-pressed="false">▶ Enchaîner les exemples</button>
+        <button class="btn ghost js-reset">Tout à 0</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Réglages</h2>
+      <label class="setting">Vitesse
+        <input type="range" id="speed" min="0.25" max="4" step="0.25" value="1" />
+        <output id="speedOut">×1</output>
+      </label>
+      <label class="check" id="chkInterWrap"><input type="checkbox" id="chkInter" checked /> Valeurs des fils intermédiaires</label>
+      <label class="check" id="chkBlocksWrap"><input type="checkbox" id="chkBlocks" checked /> Encadrer les 2 demi-additionneurs</label>
+    </section>
+
+    <section class="card legend">
+      <div><span class="sw" style="background:var(--one)"></span>fil à 1 (le signal passe)</div>
+      <div><span class="sw" style="background:var(--zero)"></span>fil à 0</div>
+      <div><span class="sw led"></span>sortie à 1</div>
+      <div><span class="sw dot"></span>point = fils reliés</div>
+      <div><span class="sw" style="background:linear-gradient(90deg,var(--zero) 30%,transparent 30%,transparent 70%,var(--zero) 70%)"></span>petit pont = fils qui se croisent <b>sans</b> être reliés</div>
+      <div class="kbd-list">
+        <kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd> basculer les entrées ·
+        <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> changer de circuit ·
+        en 4 bits, <kbd>A</kbd> / <kbd>B</kbd> ajoutent 1 ·
+        <kbd>O</kbd> vue d'ensemble · <kbd>R</kbd> recentrer ·
+        <kbd>Espace</kbd> parcourir la table
+      </div>
+    </section>
+  </aside>
+</div>
+
+<!-- Message de secours si Three.js ne se charge pas (hors ligne, CDN bloqué…) -->
+<script>
+  window.addEventListener('error', function (e) {
+    if (window.__adderReady) return;
+    var box = document.getElementById('loading');
+    if (box) box.innerHTML = 'Erreur au chargement de la scène :<br><code>' + (e.message || e) + '</code>';
+  });
+  setTimeout(function () {
+    if (window.__adderReady) return;
+    var box = document.getElementById('loading');
+    if (box) box.innerHTML = 'Impossible de charger Three.js depuis le CDN.<br>Vérifie la connexion internet, puis recharge la page.';
+  }, 15000);
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ===========================================================================
+ * 0. PARAMÈTRES GÉNÉRAUX
+ * ======================================================================== */
+const WIRE_Y = 0.25;        // hauteur des fils au-dessus des plaques
+const WIRE_R = 0.065;       // rayon des fils
+const HOP_H = 0.42;         // hauteur des « ponts » (croisements sans contact)
+const SIGNAL_SPEED = 6.5;   // vitesse du signal dans les fils (unités / seconde simulée)
+const GATE_DELAY = 0.3;     // délai de propagation d'une porte (secondes simulées)
+const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+
+const PALETTE = {
+  paper: '#f6f3ec',
+  wire0: '#3b4350',   // fil à 0 : gris foncé (« fil noir »)
+  wire1: '#ff8a1f',   // fil à 1 : orange
+  ledOff: '#cad8cd',
+  ledOn: '#22c55e',
+  gate: { XOR: '#d8cff5', AND: '#c8dbf6', OR: '#c6eadf' }
+};
+const COL = {
+  wire0: new THREE.Color(PALETTE.wire0),
+  wire1: new THREE.Color(PALETTE.wire1),
+  ledOff: new THREE.Color(PALETTE.ledOff),
+  ledOn: new THREE.Color(PALETTE.ledOn),
+  rockerOff: new THREE.Color('#5a6372'),
+  rockerOn: new THREE.Color(PALETTE.wire1)
+};
+
+const V3 = THREE.Vector3;
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const fmtName = (n) => (n === 'Cin' ? 'C<sub>in</sub>' : n === 'Cout' ? 'C<sub>out</sub>' : n.replace(/^([A-Z])(\d)$/, '$1<sub>$2</sub>'));
+
+/* ===========================================================================
+ * 1. MOTEUR DE RENDU, SCÈNE, CAMÉRA, LUMIÈRES
+ * ======================================================================== */
+const viewport = document.getElementById('viewport');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;      // ombres douces via shadow.radius
+renderer.toneMapping = THREE.NeutralToneMapping;   // couleurs fidèles, sans saturation excessive
+renderer.toneMappingExposure = 1.0;
+viewport.appendChild(renderer.domElement);
+const MAX_ANISO = renderer.capabilities.getMaxAnisotropy();
+
+// Calque HTML pour les étiquettes (toujours nettes, quelle que soit la distance)
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.domElement.id = 'labels';
+viewport.appendChild(labelRenderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PALETTE.paper);
+scene.fog = new THREE.Fog(PALETTE.paper, 90, 220);
+
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+camera.position.set(0, 55, 60);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI / 2 - 0.1;   // on ne passe pas sous la table
+controls.minDistance = 4;
+controls.maxDistance = 95;
+
+// Éclairage d'ambiance par image (reflets doux sur les matériaux)
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.45;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xe6dece, 0.9));
+
+const sun = new THREE.DirectionalLight(0xfff5e8, 2.1);
+sun.position.set(-12, 30, 26);
+sun.target.position.set(0, 0, 8);          // centre des trois plaques
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 30, bottom: -30, near: 1, far: 100 });
+sun.shadow.radius = 5;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+
+/* ===========================================================================
+ * 2. TEXTURES DESSINÉES (papier quadrillé, halos, étiquettes)
+ * ======================================================================== */
+function canvasTexture(canvas, srgb = true) {
+  const tex = new THREE.CanvasTexture(canvas);
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = MAX_ANISO;
+  return tex;
+}
+
+// Papier « petits carreaux » pour le sol
+function makePaperTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = PALETTE.paper;
+  g.fillRect(0, 0, 512, 512);
+  g.strokeStyle = '#d3e0f0';
+  g.lineWidth = 3;
+  for (let i = 0; i < 4; i++) {
+    const p = i * 128 + 1.5;
+    g.beginPath(); g.moveTo(p, 0); g.lineTo(p, 512); g.stroke();
+    g.beginPath(); g.moveTo(0, p); g.lineTo(512, p); g.stroke();
+  }
+  const tex = canvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+// Halo radial blanc (teinté par le matériau) pour les LED et les impulsions
+function makeGlowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  return canvasTexture(c);
+}
+const GLOW_TEX = makeGlowTexture();
+
+// Inscription sur le dessus d'une porte : nom + expression calculée
+function makeGateLabelTexture(type, expr) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 360;
+  const g = c.getContext('2d');
+  g.textAlign = 'center';
+  g.fillStyle = '#1f2933';
+  g.font = `800 150px ${SANS}`;
+  g.fillText(type, 256, 175);
+  let size = 62;
+  g.font = `600 ${size}px ${SANS}`;
+  while (g.measureText(expr).width > 420 && size > 24) {
+    size -= 2;
+    g.font = `600 ${size}px ${SANS}`;
+  }
+  g.fillStyle = '#4b5663';
+  g.fillText(expr, 256, 275);
+  return canvasTexture(c);
+}
+
+// Inscriptions sur le dessus des interrupteurs : « 0 » à gauche, « 1 » à droite
+function makeSwitchTopTexture() {
+  const c = document.createElement('canvas');
+  c.width = 300; c.height = 210;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ecebe6';
+  g.fillRect(0, 0, 300, 210);
+  g.fillStyle = '#8b929c';
+  g.font = `800 46px ${SANS}`;
+  g.textAlign = 'center';
+  g.fillText('0', 42, 190);
+  g.fillText('1', 258, 190);
+  return canvasTexture(c);
+}
+
+// Plaque imprimée d'un circuit : titre, trous de breadboard, cadres des demi-additionneurs
+function roundRectPath(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+function makeBoardTexture(b, withOutlines) {
+  const ppu = 80;                      // pixels par unité de scène
+  const inset = 0.16;
+  const W = b.maxX - b.minX - 2 * inset;
+  const D = b.maxZ - b.minZ - 2 * inset;
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * ppu);
+  c.height = Math.round(D * ppu);
+  const g = c.getContext('2d');
+  const X = (x) => (x - b.minX - inset) * ppu;   // x scène -> x image
+  const Z = (z) => (z - b.minZ - inset) * ppu;   // z scène -> y image
+
+  g.fillStyle = '#fbfaf6';
+  g.fillRect(0, 0, c.width, c.height);
+
+  // Trous de « breadboard » très discrets
+  g.fillStyle = '#e8e3d8';
+  for (let x = Math.ceil(b.minX * 2) / 2 + 0.5; x < b.maxX - 0.3; x += 0.5) {
+    for (let z = Math.ceil(b.minZ * 2) / 2 + 0.5; z < b.maxZ - 0.3; z += 0.5) {
+      g.beginPath(); g.arc(X(x), Z(z), 2.4, 0, Math.PI * 2); g.fill();
+    }
+  }
+  // Filet intérieur
+  g.strokeStyle = '#e6dfd0';
+  g.lineWidth = 3;
+  roundRectPath(g, 0.12 * ppu, 0.12 * ppu, c.width - 0.24 * ppu, c.height - 0.24 * ppu, 0.3 * ppu);
+  g.stroke();
+
+  // Titre + sous-titre
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = '#1f2933';
+  g.font = `800 ${0.48 * ppu}px ${SANS}`;
+  g.fillText(b.title, X(b.minX + 0.55), Z(b.titleZ));
+  const tw = g.measureText(b.title).width;
+  g.fillStyle = '#8a8f98';
+  g.font = `500 ${0.28 * ppu}px ${SANS}`;
+  g.fillText(b.subtitle, X(b.minX + 0.55) + tw + 0.3 * ppu, Z(b.titleZ));
+
+  // Petites inscriptions (poids des colonnes…)
+  if (b.texts) {
+    g.fillStyle = '#8a8f98';
+    g.font = `700 ${0.3 * ppu}px ${SANS}`;
+    g.textAlign = 'center';
+    for (const t of b.texts) g.fillText(t.text, X(t.x), Z(t.z));
+    g.textAlign = 'left';
+  }
+
+  // Cadres pointillés des demi-additionneurs (additionneur complet)
+  if (withOutlines && b.outlines) {
+    for (const o of b.outlines) {
+      g.setLineDash([0.22 * ppu, 0.13 * ppu]);
+      g.strokeStyle = '#9b8ed0';
+      g.lineWidth = 0.05 * ppu;
+      roundRectPath(g, X(o.x0), Z(o.z0), (o.x1 - o.x0) * ppu, (o.z1 - o.z0) * ppu, 0.35 * ppu);
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = '#7b6db8';
+      g.font = `italic 700 ${0.27 * ppu}px ${SANS}`;
+      g.textAlign = 'right';
+      g.fillText(o.label, X(o.x1 - 0.2), Z(o.z1 - 0.12));
+      g.textAlign = 'left';
+    }
+  }
+  return canvasTexture(c);
+}
+
+/* ===========================================================================
+ * 3. SOL ET MATÉRIAUX PARTAGÉS
+ * ======================================================================== */
+const paperTex = makePaperTexture();
+paperTex.repeat.set(120, 120);
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(240, 240),
+  new THREE.MeshStandardMaterial({ map: paperTex, roughness: 1 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.3;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const MAT = {
+  board: new THREE.MeshStandardMaterial({ color: '#f1eee6', roughness: 0.85 }),
+  socket: new THREE.MeshStandardMaterial({ color: '#b9bfc7', metalness: 0.75, roughness: 0.32 }),
+  ledBase: new THREE.MeshStandardMaterial({ color: '#2e343c', roughness: 0.5 }),
+  switchTop: new THREE.MeshStandardMaterial({ map: makeSwitchTopTexture(), roughness: 0.55 }),
+  junc0: new THREE.MeshStandardMaterial({ color: PALETTE.wire0, roughness: 0.4 }),
+  junc1: new THREE.MeshStandardMaterial({ color: PALETTE.wire1, emissive: PALETTE.wire1, emissiveIntensity: 0.5, roughness: 0.4 }),
+  packet0: new THREE.MeshStandardMaterial({ color: '#262b33', roughness: 0.3 }),
+  packet1: new THREE.MeshStandardMaterial({ color: '#ffd29a', emissive: '#ff9a2e', emissiveIntensity: 2.2, roughness: 0.3 })
+};
+
+const GEO = {
+  switchBase: new RoundedBoxGeometry(1.5, 0.35, 1.1, 4, 0.1),
+  switchTop: new THREE.PlaneGeometry(1.3, 0.91),
+  rocker: new RoundedBoxGeometry(0.56, 0.24, 0.7, 3, 0.08),
+  smallLed: new THREE.SphereGeometry(0.075, 16, 12),
+  terminal: new THREE.CylinderGeometry(0.1, 0.1, 0.18, 20),
+  socket: new THREE.CylinderGeometry(0.09, 0.09, 1, 18),   // longueur 1, mise à l'échelle
+  junction: new THREE.SphereGeometry(0.125, 20, 14),
+  packet: new THREE.SphereGeometry(0.115, 20, 14),
+  ledBase: new THREE.CylinderGeometry(0.55, 0.62, 0.3, 40),
+  ledDome: new THREE.SphereGeometry(0.42, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2),
+  halo: new THREE.PlaneGeometry(3.2, 3.2),
+  block: new RoundedBoxGeometry(2.6, 0.75, 2.2, 4, 0.14),
+  blockLabel: new THREE.PlaneGeometry(2.4, 2.0),
+  constPost: new THREE.CylinderGeometry(0.3, 0.34, 0.4, 28)
+};
+
+/* ===========================================================================
+ * 4. SIMULATION ÉVÉNEMENTIELLE (avec délais de propagation)
+ *    Le temps « simulé » avance plus ou moins vite selon le curseur Vitesse.
+ * ======================================================================== */
+const sim = {
+  time: 0,      // horloge simulée
+  now: 0,       // instant de l'événement en cours de traitement
+  rate: 1,      // facteur de vitesse
+  queue: [],    // événements triés par date
+  schedule(delay, fn, tag) {
+    const ev = { t: this.now + delay, fn, tag };
+    let i = this.queue.length;
+    while (i > 0 && this.queue[i - 1].t > ev.t) i--;
+    this.queue.splice(i, 0, ev);
+  },
+  advance(dt) {
+    this.time += dt * this.rate;
+    while (this.queue.length && this.queue[0].t <= this.time) {
+      const ev = this.queue.shift();
+      this.now = ev.t;
+      ev.fn();
+    }
+    this.now = this.time;
+  },
+  pending(tag) { return this.queue.some((e) => e.tag === tag); }
+};
+
+/* ===========================================================================
+ * 5. FILS : chemin à coins arrondis + matériau animé (front de signal)
+ * ======================================================================== */
+
+// Convertit une polyligne en courbe avec coins arrondis (aspect « câblage propre »)
+function roundedPath(pts, radius = 0.3) {
+  const path = new THREE.CurvePath();
+  let cursor = pts[0].clone();
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], p = pts[i], b = pts[i + 1];
+    const dIn = new V3().subVectors(p, a), dOut = new V3().subVectors(b, p);
+    const lIn = dIn.length(), lOut = dOut.length();
+    dIn.normalize(); dOut.normalize();
+    if (dIn.dot(dOut) > 0.9999) continue;               // pas de coin
+    const r = Math.min(radius, lIn / 2, lOut / 2);
+    const p1 = p.clone().addScaledVector(dIn, -r);
+    const p2 = p.clone().addScaledVector(dOut, r);
+    if (cursor.distanceToSquared(p1) > 1e-8) path.add(new THREE.LineCurve3(cursor.clone(), p1));
+    path.add(new THREE.QuadraticBezierCurve3(p1, p.clone(), p2));
+    cursor = p2;
+  }
+  path.add(new THREE.LineCurve3(cursor.clone(), pts[pts.length - 1].clone()));
+  return path;
+}
+
+// Petit pont pour passer au-dessus d'un autre fil (croisement SANS connexion)
+const hopX = (xc, z) => [[xc - 0.3, z], [xc, z, WIRE_Y + HOP_H], [xc + 0.3, z]];          // fil horizontal (vers +x)
+const hopZ = (x, zc, dir) => [[x, zc - dir * 0.3], [x, zc, WIRE_Y + HOP_H], [x, zc + dir * 0.3]]; // fil vertical
+
+// Matériau des fils : la couleur dépend de la position du front de signal.
+// Derrière le front : nouvelle valeur ; devant : ancienne valeur.
+function makeWireMaterial() {
+  const uniforms = {
+    uFront: { value: 0 },   // distance parcourue par le front le long de CE fil
+    uFrom: { value: 0 },    // ancienne valeur (0/1)
+    uTo: { value: 0 },      // nouvelle valeur (0/1)
+    uGlow: { value: 0 }     // 1 pendant qu'un front parcourt le fil
+  };
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.05 });
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms, { uC0: { value: COL.wire0 }, uC1: { value: COL.wire1 } });
+    shader.vertexShader = 'attribute float aLen;\nvarying float vLen;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLen = aLen;');
+    shader.fragmentShader =
+      'uniform float uFront, uFrom, uTo, uGlow;\nuniform vec3 uC0, uC1;\nvarying float vLen;\n' +
+      shader.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float behind = 1.0 - step(uFront, vLen);          // 1 si le front est déjà passé ici
+          float sig = mix(uFrom, uTo, behind);              // valeur logique locale
+          diffuseColor.rgb = mix(uC0, uC1, sig);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float d = vLen - uFront;
+          float pulse = uGlow * uTo * exp(-d * d * 7.0);   // éclat juste derrière le front
+          totalEmissiveRadiance += uC1 * sig * 0.38 + vec3(1.0, 0.72, 0.35) * pulse * 1.6;`);
+  };
+  mat.customProgramCacheKey = () => 'adder-wire-v1';   // un seul programme partagé par tous les fils
+  mat.userData.uniforms = uniforms;
+  return mat;
+}
+
+class Wire {
+  constructor(net, pts, offset, sink) {
+    this.net = net;
+    this.path = roundedPath(pts);
+    this.length = this.path.getLength();
+    this.offset = offset;   // distance entre la source du signal et le début de ce tronçon
+    this.sink = sink;       // fonction appelée quand le signal arrive au bout (ou null)
+
+    const segs = Math.max(24, Math.ceil(this.length * 14));
+    const geo = new THREE.TubeGeometry(this.path, segs, WIRE_R, 12, false);
+    // Attribut « aLen » : distance le long du fil (uv.x va de 0 à 1 en abscisse curviligne)
+    const uv = geo.attributes.uv;
+    const aLen = new Float32Array(uv.count);
+    for (let i = 0; i < uv.count; i++) aLen[i] = uv.getX(i) * this.length;
+    geo.setAttribute('aLen', new THREE.BufferAttribute(aLen, 1));
+
+    this.mat = makeWireMaterial();
+    this.mesh = new THREE.Mesh(geo, this.mat);
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.userData.pick = { kind: 'wire', target: net };
+
+    // « Paquet » lumineux qui voyage avec le front
+    this.packet = new THREE.Mesh(GEO.packet, MAT.packet1);
+    this.packet.visible = false;
+    this.packetGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: GLOW_TEX, color: PALETTE.wire1, transparent: true, opacity: 0.85, depthWrite: false
+    }));
+    this.packetGlow.scale.setScalar(0.95);
+    this.packet.add(this.packetGlow);
+  }
+  update(front) {
+    const net = this.net;
+    const local = front - this.offset;
+    const u = this.mat.userData.uniforms;
+    u.uFront.value = local;
+    u.uFrom.value = net.from;
+    u.uTo.value = net.to;
+    const moving = net.animating && local >= 0 && local <= this.length;
+    u.uGlow.value = moving ? 1 : 0;
+    this.packet.visible = moving;
+    if (moving) {
+      this.path.getPointAt(clamp01(local / this.length), this.packet.position);
+      this.packet.material = net.to ? MAT.packet1 : MAT.packet0;
+      this.packetGlow.visible = !!net.to;
+    }
+  }
+}
+
+// Point de connexion (embranchement) sur un fil
+class Junction {
+  constructor(net, pos, dist) {
+    this.net = net; this.dist = dist;
+    this.mesh = new THREE.Mesh(GEO.junction, MAT.junc0);
+    this.mesh.position.copy(pos);
+    this.mesh.castShadow = true;
+  }
+  update(front) {
+    const v = front >= this.dist ? this.net.to : this.net.from;
+    this.mesh.material = v ? MAT.junc1 : MAT.junc0;
+  }
+}
+
+// Un « net » = un signal logique (une source qui alimente un arbre de fils)
+class Net {
+  constructor(circuit, label) {
+    this.circuit = circuit;
+    this.label = label;
+    this.from = 0; this.to = 0;   // transition en cours : from -> to
+    this.t0 = -1e9;               // instant (simulé) du changement à la source
+    this.wires = []; this.junctions = [];
+    this.maxDist = 0;
+    this.listeners = [];
+  }
+  get value() { return this.to; }
+  get animating() { return this.from !== this.to; }
+  front() { return (sim.time - this.t0) * SIGNAL_SPEED; }
+  // La source impose une nouvelle valeur : le front part de la source
+  drive(v) {
+    if (v === this.to) return;
+    this.from = this.to;          // si un front était en cours, on le termine d'un coup
+    this.to = v;
+    this.t0 = sim.now;
+    for (const w of this.wires) {
+      if (!w.sink) continue;
+      const delay = (w.offset + w.length) / SIGNAL_SPEED;
+      sim.schedule(delay, () => w.sink(v), this.circuit);
+    }
+    this.listeners.forEach((fn) => fn(v));
+  }
+  update() {
+    const f = this.front();
+    if (this.animating && f > this.maxDist + 0.05) this.from = this.to;   // front arrivé partout
+    for (const w of this.wires) w.update(f);
+    for (const j of this.junctions) j.update(f);
+  }
+}
+
+/* ===========================================================================
+ * 6. PORTES LOGIQUES (symboles normalisés extrudés en 3D)
+ * ======================================================================== */
+const GATE_H = 0.9;   // demi-largeur (en z) d'une porte
+const gateGeoCache = {};
+
+function extrudeShape(shape) {
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.5, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.05, bevelSegments: 4, curveSegments: 40
+  });
+  geo.rotateX(-Math.PI / 2);   // la forme est posée à plat, l'extrusion va vers le haut
+  geo.translate(0, 0.07, 0);
+  return geo;
+}
+
+function gateGeometries(type) {
+  if (gateGeoCache[type]) return gateGeoCache[type];
+  const h = GATE_H;
+  const s = new THREE.Shape();
+  let band = null;
+  if (type === 'AND') {
+    // Forme en « D »
+    s.moveTo(-1.1, -h);
+    s.lineTo(0.2, -h);
+    s.absarc(0.2, 0, h, -Math.PI / 2, Math.PI / 2, false);
+    s.lineTo(-1.1, h);
+  } else {
+    // Forme en « bouclier » (OR) ; le XOR a en plus un arc à l'arrière
+    const back = type === 'XOR' ? -0.92 : -1.1;
+    s.moveTo(back, h);
+    s.lineTo(back + 0.45, h);
+    s.quadraticCurveTo(0.65, h, 1.1, 0);
+    s.quadraticCurveTo(0.65, -h, back + 0.45, -h);
+    s.lineTo(back, -h);
+    s.quadraticCurveTo(back + 0.42, 0, back, h);
+    if (type === 'XOR') {
+      const a = -1.22, t = 0.13;
+      band = new THREE.Shape();
+      band.moveTo(a, h);
+      band.quadraticCurveTo(a + 0.42, 0, a, -h);
+      band.lineTo(a + t, -h);
+      band.quadraticCurveTo(a + t + 0.42, 0, a + t, h);
+    }
+  }
+  gateGeoCache[type] = { body: extrudeShape(s), band: band ? extrudeShape(band) : null };
+  return gateGeoCache[type];
+}
+
+const GATE_INFO = {
+  XOR: { fr: 'XOR — OU exclusif', rule: 'Sortie à 1 si les deux entrées sont <b>différentes</b>.' },
+  AND: { fr: 'AND — ET', rule: 'Sortie à 1 seulement si les <b>deux</b> entrées valent 1.' },
+  OR: { fr: 'OR — OU', rule: 'Sortie à 1 si <b>au moins une</b> entrée vaut 1.' }
+};
+
+class Gate {
+  constructor(circuit, type, x, z, opts) {
+    this.circuit = circuit; this.type = type; this.x = x; this.z = z; this.opts = opts;
+    this.inputs = [0, 0];
+    this.output = 0;
+    this.outNet = null;
+    this.flash = 0;
+
+    const g = (this.group = new THREE.Group());
+    g.position.set(x, 0, z);
+    circuit.group.add(g);
+
+    this.mat = new THREE.MeshPhysicalMaterial({
+      color: PALETTE.gate[type], roughness: 0.38, clearcoat: 0.55, clearcoatRoughness: 0.28,
+      emissive: '#ffffff', emissiveIntensity: 0
+    });
+    const geos = gateGeometries(type);
+    const meshes = [new THREE.Mesh(geos.body, this.mat)];
+    if (geos.band) meshes.push(new THREE.Mesh(geos.band, this.mat));
+
+    // Douilles métalliques (entrées à gauche, sortie à droite)
+    const backX = { AND: -1.0, OR: -0.85, XOR: -0.7 }[type];
+    const addSocket = (x0, x1, zz) => {
+      const m = new THREE.Mesh(GEO.socket, MAT.socket);
+      m.rotation.z = Math.PI / 2;
+      m.scale.y = x1 - x0;
+      m.position.set((x0 + x1) / 2, WIRE_Y, zz);
+      m.castShadow = true;
+      g.add(m);
+    };
+    addSocket(-1.62, backX, -0.45);
+    addSocket(-1.62, backX, 0.45);
+    addSocket(0.9, 1.62, 0);
+
+    // Inscription sur le dessus
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.7, 1.2),
+      new THREE.MeshBasicMaterial({ map: makeGateLabelTexture(type, opts.expr), transparent: true, depthWrite: false })
+    );
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(-0.05, 0.645, 0);
+    this.label = label;
+    meshes.push(label);
+
+    meshes.forEach((m, i) => {
+      if (i < meshes.length - 1) { m.castShadow = true; m.receiveShadow = true; }
+      m.userData.pick = { kind: 'gate', target: this };
+      g.add(m);
+      pickables.push(m);
+    });
+
+    // Étiquette HTML de la valeur intermédiaire (optionnelle)
+    if (opts.chip) {
+      const el = document.createElement('div');
+      el.className = 'chip';
+      el.innerHTML = `${opts.chip} = <b>0</b>`;
+      this.chip = new CSS2DObject(el);
+      this.chip.position.set(1.75, 0.85, -0.32);
+      this.chip.center.set(0, 1);                 // au-dessus du fil de sortie, sans masquer la porte
+      g.add(this.chip);
+      circuit.chips.push(this.chip);
+    }
+  }
+  pin(i) { return [this.x - 1.45, this.z + (i ? 0.45 : -0.45)]; }   // extrémité d'une entrée
+  get out() { return [this.x + 1.45, this.z]; }                       // extrémité de la sortie
+  sink(i) { return (v) => this.receive(i, v); }
+  compute() {
+    const [a, b] = this.inputs;
+    return this.type === 'XOR' ? a ^ b : this.type === 'AND' ? a & b : a | b;
+  }
+  // Un signal arrive sur une entrée : la sortie change après le délai de la porte
+  receive(i, v) {
+    this.inputs[i] = v;
+    this.flash = 1;
+    const out = this.compute();
+    sim.schedule(GATE_DELAY, () => {
+      this.output = out;
+      this.outNet.drive(out);
+    }, this.circuit);
+  }
+  onOutput(v) {
+    if (!this.chip) return;
+    this.chip.element.classList.toggle('on', !!v);
+    this.chip.element.querySelector('b').textContent = v;
+  }
+  update(dt) {
+    this.flash *= Math.exp(-dt * 3.2);
+    this.mat.emissiveIntensity = this.flash * 0.3;
+  }
+}
+
+/* ===========================================================================
+ * 7. ENTRÉES (interrupteurs à bascule) ET SORTIES (LED)
+ * ======================================================================== */
+const pickables = [];   // objets cliquables / survolables
+
+function makeTag(cls, html) {
+  const el = document.createElement('div');
+  el.className = 'tag ' + cls;
+  el.innerHTML = html;
+  return new CSS2DObject(el);
+}
+
+class InputSwitch {
+  // opts.rotated : interrupteur tourné d'un quart de tour, sa sortie regarde vers l'avant (+z)
+  constructor(circuit, name, x, z, opts = {}) {
+    this.circuit = circuit; this.name = name; this.x = x; this.z = z;
+    this.value = 0;
+    this.net = null;
+    this.hover = false;
+    this.rotated = !!opts.rotated;
+    this.customTag = this.rotated;
+
+    const g = (this.group = new THREE.Group());
+    g.position.set(x, 0, z);
+    if (this.rotated) g.rotation.y = -Math.PI / 2;
+    circuit.group.add(g);
+
+    this.baseMat = new THREE.MeshStandardMaterial({ color: '#ecebe6', roughness: 0.55, emissive: '#ffffff', emissiveIntensity: 0 });
+    const base = new THREE.Mesh(GEO.switchBase, this.baseMat);
+    base.position.y = 0.175;
+    base.castShadow = base.receiveShadow = true;
+
+    const top = new THREE.Mesh(GEO.switchTop, MAT.switchTop);
+    top.rotation.x = -Math.PI / 2;
+    top.position.y = 0.352;
+    top.receiveShadow = true;
+
+    // Bascule (rocker) qui pivote : penchée à droite = 1
+    this.pivot = new THREE.Group();
+    this.pivot.position.y = 0.35;
+    this.pivot.rotation.z = 0.3;
+    this.rockerMat = new THREE.MeshStandardMaterial({ color: COL.rockerOff, roughness: 0.45, emissive: PALETTE.wire1, emissiveIntensity: 0 });
+    const rocker = new THREE.Mesh(GEO.rocker, this.rockerMat);
+    rocker.position.y = 0.07;
+    rocker.castShadow = true;
+    this.pivot.add(rocker);
+
+    // Petit voyant + borne de sortie
+    this.ledMat = new THREE.MeshStandardMaterial({ color: '#9aa1ab', emissive: PALETTE.wire1, emissiveIntensity: 0, roughness: 0.3 });
+    const led = new THREE.Mesh(GEO.smallLed, this.ledMat);
+    led.position.set(0.52, 0.37, -0.34);
+    const term = new THREE.Mesh(GEO.terminal, MAT.socket);
+    term.rotation.z = Math.PI / 2;
+    term.position.set(0.82, WIRE_Y, 0);
+
+    g.add(base, top, this.pivot, led, term);
+    for (const m of [base, top, rocker]) {
+      m.userData.pick = { kind: 'switch', target: this };
+      pickables.push(m);
+    }
+
+    this.tag = makeTag('in', `<span class="nm">${fmtName(name)}</span><span class="bit">0</span>`);
+    this.tag.element.title = 'Cliquer pour basculer';
+    this.tag.element.addEventListener('click', () => { stopAuto(); this.toggle(); });
+    if (this.rotated) {
+      const right = opts.tagSide === 'right';
+      this.tag.position.set(x + (right ? 0.7 : -0.7), 0.3, z);
+      this.tag.center.set(right ? -0.08 : 1.08, 0.5);
+      circuit.group.add(this.tag);
+    } else {
+      this.tag.position.set(-0.95, 0.3, 0);
+      this.tag.center.set(1.08, 0.5);             // ancrée par son bord droit, à gauche de l'interrupteur
+      g.add(this.tag);
+    }
+  }
+  get out() { return this.rotated ? [this.x, this.z + 0.6] : [this.x + 0.6, this.z]; }
+  set(v) {
+    v = v ? 1 : 0;
+    if (v === this.value) return;
+    this.value = v;
+    this.net.drive(v);
+    this.tag.element.classList.toggle('on', !!v);
+    this.tag.element.querySelector('.bit').textContent = v;
+    ui.onCircuitChange(this.circuit);
+  }
+  toggle() { this.set(1 - this.value); }
+  update(dt) {
+    const k = Math.min(1, dt * 14);
+    const target = this.value ? -0.3 : 0.3;
+    this.pivot.rotation.z += (target - this.pivot.rotation.z) * k;
+    this.rockerMat.color.lerp(this.value ? COL.rockerOn : COL.rockerOff, k);
+    this.rockerMat.emissiveIntensity += ((this.value ? 0.35 : 0) - this.rockerMat.emissiveIntensity) * k;
+    this.ledMat.emissiveIntensity = this.value ? 2.4 : 0;
+    this.baseMat.emissiveIntensity = this.hover ? 0.12 : 0;
+  }
+}
+
+class OutputLED {
+  // opts.pinTop : le fil arrive par l'arrière (-z) ; opts.compact : étiquette sans légende
+  constructor(circuit, name, caption, x, z, opts = {}) {
+    this.circuit = circuit; this.name = name; this.caption = caption; this.x = x; this.z = z;
+    this.pinTop = !!opts.pinTop;
+    this.customTag = !!opts.compact;
+    this.value = 0;
+    this.level = 0;   // niveau lumineux (animé)
+
+    const g = (this.group = new THREE.Group());
+    g.position.set(x, 0, z);
+    circuit.group.add(g);
+
+    const base = new THREE.Mesh(GEO.ledBase, MAT.ledBase);
+    base.position.y = 0.15;
+    base.castShadow = base.receiveShadow = true;
+
+    this.domeMat = new THREE.MeshPhysicalMaterial({
+      color: COL.ledOff.clone(), roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.1,
+      emissive: PALETTE.ledOn, emissiveIntensity: 0
+    });
+    const dome = new THREE.Mesh(GEO.ledDome, this.domeMat);
+    dome.position.y = 0.3;
+    dome.castShadow = true;
+
+    // Halo lumineux + reflet vert sur la plaque
+    this.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW_TEX, color: PALETTE.ledOn, transparent: true, opacity: 0, depthWrite: false }));
+    this.glow.position.y = 0.55;
+    this.glow.scale.setScalar(2.6);
+    this.halo = new THREE.Mesh(GEO.halo, new THREE.MeshBasicMaterial({ map: GLOW_TEX, color: PALETTE.ledOn, transparent: true, opacity: 0, depthWrite: false }));
+    this.halo.rotation.x = -Math.PI / 2;
+    this.halo.position.y = 0.012;
+
+    g.add(base, dome, this.glow, this.halo);
+    for (const m of [base, dome]) {
+      m.userData.pick = { kind: 'led', target: this };
+      pickables.push(m);
+    }
+
+    const cap = opts.compact ? '' : `<span class="cap">${caption}</span>`;
+    this.tag = makeTag('out', `<span class="nm">${fmtName(name)}</span>${cap}<span class="bit">0</span>`);
+    this.tag.position.set(0.75, 0.3, 0);
+    this.tag.center.set(-0.08, 0.5);              // ancrée par son bord gauche, à droite de la LED
+    g.add(this.tag);
+  }
+  get pin() { return this.pinTop ? [this.x, this.z - 0.45] : [this.x - 0.45, this.z]; }
+  get sink() { return (v) => this.receive(v); }
+  receive(v) {
+    this.value = v;
+    this.tag.element.classList.toggle('on', !!v);
+    this.tag.element.querySelector('.bit').textContent = v;
+    ui.onCircuitChange(this.circuit);
+  }
+  update(dt) {
+    this.level += (this.value - this.level) * Math.min(1, dt * 10);
+    this.domeMat.color.lerpColors(COL.ledOff, COL.ledOn, this.level);
+    this.domeMat.emissiveIntensity = this.level * 1.7;
+    this.glow.material.opacity = this.level * 0.8;
+    this.halo.material.opacity = this.level * 0.55;
+  }
+}
+
+/* ===========================================================================
+ * 7b. BLOC « + » : un additionneur complet vu comme une boîte (abstraction)
+ *     Entrées A, B (à l'arrière), Cin (à droite) ; sorties S (devant), Cout (à gauche)
+ * ======================================================================== */
+const BLOCK_DELAY = 0.45;   // un additionneur complet = plusieurs portes : un peu plus lent
+
+function makeBlockLabelTexture() {
+  const c = document.createElement('canvas');
+  c.width = 480; c.height = 400;                  // 200 px par unité (plan 2.4 × 2.0)
+  const g = c.getContext('2d');
+  g.textAlign = 'center';
+  g.fillStyle = '#1f2933';
+  g.font = `800 230px ${SANS}`;
+  g.fillText('+', 240, 282);
+  g.fillStyle = '#5b6573';
+  g.font = `800 52px ${SANS}`;
+  g.fillText('A', 120, 66);
+  g.fillText('B', 360, 66);
+  g.fillText('S', 240, 384);
+  const withSub = (main, sub, x, y, align) => {   // « C » + indice « in » / « out »
+    g.font = `800 52px ${SANS}`; const w1 = g.measureText(main).width;
+    g.font = `700 32px ${SANS}`; const w2 = g.measureText(sub).width;
+    const x0 = align === 'right' ? x - w1 - w2 - 2 : x;
+    g.textAlign = 'left';
+    g.font = `800 52px ${SANS}`; g.fillText(main, x0, y);
+    g.font = `700 32px ${SANS}`; g.fillText(sub, x0 + w1 + 2, y + 12);
+    g.textAlign = 'center';
+  };
+  withSub('C', 'in', 468, 216, 'right');
+  withSub('C', 'out', 12, 216, 'left');
+  return canvasTexture(c);
+}
+let BLOCK_LABEL_TEX = null;
+
+class AdderBlock {
+  constructor(circuit, bit, x, z) {
+    this.circuit = circuit; this.bit = bit; this.x = x; this.z = z;
+    this.inputs = [0, 0, 0];   // A, B, Cin
+    this.s = 0; this.c = 0;
+    this.sNet = null; this.cNet = null;
+    this.flash = 0;
+
+    const g = (this.group = new THREE.Group());
+    g.position.set(x, 0, z);
+    circuit.group.add(g);
+
+    this.mat = new THREE.MeshPhysicalMaterial({
+      color: '#f8dcc0', roughness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.3, emissive: '#ffffff', emissiveIntensity: 0
+    });
+    const body = new THREE.Mesh(GEO.block, this.mat);
+    body.position.y = 0.395;
+    body.castShadow = body.receiveShadow = true;
+    BLOCK_LABEL_TEX ||= makeBlockLabelTexture();
+    const label = new THREE.Mesh(GEO.blockLabel, new THREE.MeshBasicMaterial({ map: BLOCK_LABEL_TEX, transparent: true, depthWrite: false }));
+    label.rotation.x = -Math.PI / 2;
+    label.position.y = 0.776;
+    g.add(body, label);
+
+    // Douilles : A et B à l'arrière, S devant, Cin à droite, Cout à gauche
+    const socket = (px, pz, alongX) => {
+      const m = new THREE.Mesh(GEO.socket, MAT.socket);
+      if (alongX) m.rotation.z = Math.PI / 2; else m.rotation.x = Math.PI / 2;
+      m.scale.y = 0.6;
+      m.position.set(px, WIRE_Y, pz);
+      m.castShadow = true;
+      g.add(m);
+    };
+    socket(-0.6, -1.32, false); socket(0.6, -1.32, false);
+    socket(0, 1.32, false);
+    socket(1.42, 0, true); socket(-1.42, 0, true);
+
+    for (const m of [body, label]) {
+      m.userData.pick = { kind: 'block', target: this };
+      pickables.push(m);
+    }
+  }
+  get pinA() { return [this.x - 0.6, this.z - 1.5]; }
+  get pinB() { return [this.x + 0.6, this.z - 1.5]; }
+  get pinCin() { return [this.x + 1.55, this.z]; }
+  get outCout() { return [this.x - 1.55, this.z]; }
+  get outS() { return [this.x, this.z + 1.5]; }
+  sink(i) { return (v) => this.receive(i, v); }
+  // Même logique que l'onglet « Additionneur complet » : S = A ⊕ B ⊕ Cin, Cout = A·B + (A⊕B)·Cin
+  receive(i, v) {
+    this.inputs[i] = v;
+    this.flash = 1;
+    const [a, b, ci] = this.inputs;
+    const s = a ^ b ^ ci, co = (a & b) | ((a ^ b) & ci);
+    sim.schedule(BLOCK_DELAY, () => {
+      this.s = s; this.c = co;
+      this.sNet.drive(s);
+      this.cNet.drive(co);
+    }, this.circuit);
+  }
+  update(dt) {
+    this.flash *= Math.exp(-dt * 3.2);
+    this.mat.emissiveIntensity = this.flash * 0.3;
+  }
+}
+
+/* ===========================================================================
+ * 8. CIRCUIT : plaque + composants + câblage
+ * ======================================================================== */
+class Circuit {
+  constructor(id, meta, offsetX, board, offsetZ = 0) {
+    this.id = id; this.meta = meta; this.board = board;
+    this.group = new THREE.Group();
+    this.group.position.set(offsetX, 0, offsetZ);
+    scene.add(this.group);
+    this.inputs = []; this.inputByName = {}; this.outputs = []; this.outputMap = {};
+    this.gates = []; this.blocks = []; this.nets = []; this.chips = []; this.extraTags = [];
+    this.makeBoard();
+    // Zone occupée (pour cadrer la caméra), en coordonnées monde
+    this.bounds = new THREE.Box3(
+      new V3(board.minX + offsetX - 1.6, 0, board.minZ + offsetZ),
+      new V3(board.maxX + offsetX + 1.6, 0.7, board.maxZ + offsetZ)
+    );
+  }
+  makeBoard() {
+    const b = this.board;
+    const w = b.maxX - b.minX, d = b.maxZ - b.minZ;
+    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    const slab = new THREE.Mesh(new RoundedBoxGeometry(w, 0.3, d, 4, 0.14), MAT.board);
+    slab.position.set(cx, -0.15, cz);
+    slab.castShadow = slab.receiveShadow = true;
+    this.texPlain = makeBoardTexture(b, false);
+    this.texOutlined = b.outlines ? makeBoardTexture(b, true) : this.texPlain;
+    this.printMat = new THREE.MeshStandardMaterial({ map: this.texOutlined, roughness: 0.88 });
+    const print = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.32, d - 0.32), this.printMat);
+    print.rotation.x = -Math.PI / 2;
+    print.position.set(cx, 0.004, cz);
+    print.receiveShadow = true;
+    this.group.add(slab, print);
+  }
+  setOutlines(on) { this.printMat.map = on ? this.texOutlined : this.texPlain; }
+  addInput(name, x, z, opts) {
+    const s = new InputSwitch(this, name, x, z, opts);
+    this.inputs.push(s); this.inputByName[name] = s; return s;
+  }
+  addOutput(name, caption, x, z, opts) {
+    const o = new OutputLED(this, name, caption, x, z, opts);
+    this.outputs.push(o); this.outputMap[name] = o; return o;
+  }
+  addGate(type, x, z, opts) { const gt = new Gate(this, type, x, z, opts); this.gates.push(gt); return gt; }
+  addBlock(bit, x, z) { const b = new AdderBlock(this, bit, x, z); this.blocks.push(b); return b; }
+
+  // Petite étiquette qui affiche la valeur d'un fil (ex. une retenue)
+  addChip(net, html, pos) {
+    const el = document.createElement('div');
+    el.className = 'chip';
+    el.innerHTML = `${html} = <b>0</b>`;
+    const chip = new CSS2DObject(el);
+    chip.position.set(...pos);
+    chip.center.set(0.5, 1);
+    this.group.add(chip);
+    this.chips.push(chip);
+    net.listeners.push((v) => { el.classList.toggle('on', !!v); el.querySelector('b').textContent = v; });
+  }
+
+  // Entrée constante à 0 (retenue d'entrée de la colonne des unités)
+  addConstZero(label, x, z, block) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const post = new THREE.Mesh(GEO.constPost, MAT.ledBase);
+    post.position.y = 0.2;
+    post.castShadow = true;
+    post.userData.pick = { kind: 'const', target: { label } };
+    pickables.push(post);
+    const tag = makeTag('const', `<span class="nm">${label}</span><span class="cap">fixe</span><span class="bit">0</span>`);
+    tag.position.set(0.45, 0.3, 0);
+    tag.center.set(-0.08, 0.5);
+    g.add(post, tag);
+    this.group.add(g);
+    this.extraTags.push(tag);
+    this.addNet('C0', null, [{ pts: [[x - 0.1, z], block.pinCin], sink: block.sink(2) }]);
+  }
+
+  // Valeur d'un nombre de 4 bits (« A » ou « B ») lue sur les interrupteurs
+  nib(letter) { return this.inputs.filter((s) => s.name[0] === letter).reduce((v, s) => v * 2 + s.value, 0); }
+  setAB(a, b) { this.setRow(a * 16 + b); }
+
+  /**
+   * Crée un signal et son arbre de fils.
+   * segments : [{ pts: [[x,z(,y)], ...], parent: index du tronçon parent (ou absent), sink: fonction }]
+   * Chaque tronçon commence là où se termine son parent (embranchement).
+   */
+  addNet(label, driver, segments) {
+    const net = new Net(this, label);
+    const ends = [];
+    const childCount = segments.map(() => 0);
+    segments.forEach((s, i) => {
+      const parent = s.parent ?? -1;
+      const offset = parent >= 0 ? ends[parent] : 0;
+      const pts = s.pts.map(([x, z, y]) => new V3(x, y ?? WIRE_Y, z));
+      const w = new Wire(net, pts, offset, s.sink || null);
+      ends[i] = offset + w.length;
+      if (parent >= 0) childCount[parent]++;
+      net.wires.push(w);
+      this.group.add(w.mesh, w.packet);
+      pickables.push(w.mesh);
+    });
+    // Un point de connexion là où un tronçon se divise en plusieurs
+    segments.forEach((s, i) => {
+      if (childCount[i] >= 2) {
+        const [x, z, y] = s.pts[s.pts.length - 1];
+        const j = new Junction(net, new V3(x, y ?? WIRE_Y, z), ends[i]);
+        net.junctions.push(j);
+        this.group.add(j.mesh);
+      }
+    });
+    net.maxDist = Math.max(...ends);
+    if (driver instanceof InputSwitch) driver.net = net;
+    if (driver instanceof Gate) { driver.outNet = net; net.listeners.push((v) => driver.onOutput(v)); }
+    this.nets.push(net);
+    return net;
+  }
+
+  get row() { return this.inputs.reduce((r, s) => r * 2 + s.value, 0); }
+  setRow(r) {
+    const n = this.inputs.length;
+    this.inputs.forEach((s, i) => s.set((r >> (n - 1 - i)) & 1));
+  }
+  busy() { return sim.pending(this) || this.nets.some((n) => n.animating); }
+  update(dt) {
+    this.nets.forEach((n) => n.update());
+    this.gates.forEach((g) => g.update(dt));
+    this.blocks.forEach((b) => b.update(dt));
+    this.inputs.forEach((s) => s.update(dt));
+    this.outputs.forEach((o) => o.update(dt));
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 8a. DEMI-ADDITIONNEUR :  S = A ⊕ B,  C = A · B
+ * ------------------------------------------------------------------------ */
+function buildHalfAdder() {
+  const c = new Circuit('half', META.half, -14.25, {
+    minX: -7.7, maxX: 6.7, minZ: -4.4, maxZ: 3.4, titleZ: -3.75,
+    title: 'DEMI-ADDITIONNEUR', subtitle: 'half adder · 1 XOR + 1 AND'
+  });
+  const A = c.addInput('A', -6.2, -2.15);
+  const B = c.addInput('B', -6.2, 2.15);
+  const xor = c.addGate('XOR', 0, -1.7, { expr: 'S = A ⊕ B', role: 'calcule la <b>somme S</b> (chiffre des unités)' });
+  const and = c.addGate('AND', 0, 1.7, { expr: 'C = A · B', role: 'calcule la <b>retenue C</b>' });
+  const S = c.addOutput('S', 'somme', 5.3, -1.7);
+  const C = c.addOutput('C', 'retenue', 5.3, 1.7);
+
+  c.addNet('A', A, [
+    { pts: [A.out, [-4.0, -2.15]] },
+    { parent: 0, pts: [[-4.0, -2.15], xor.pin(0)], sink: xor.sink(0) },
+    { parent: 0, pts: [[-4.0, -2.15], [-4.0, 1.25], ...hopX(-3.0, 1.25), and.pin(0)], sink: and.sink(0) }
+  ]);
+  c.addNet('B', B, [
+    { pts: [B.out, [-3.0, 2.15]] },
+    { parent: 0, pts: [[-3.0, 2.15], and.pin(1)], sink: and.sink(1) },
+    { parent: 0, pts: [[-3.0, 2.15], [-3.0, -1.25], xor.pin(1)], sink: xor.sink(1) }
+  ]);
+  c.addNet('S', xor, [{ pts: [xor.out, S.pin], sink: S.sink }]);
+  c.addNet('C', and, [{ pts: [and.out, C.pin], sink: C.sink }]);
+  return c;
+}
+
+/* ---------------------------------------------------------------------------
+ * 8b. ADDITIONNEUR COMPLET = 2 demi-additionneurs + 1 OR
+ *     S = A ⊕ B ⊕ Cin,   Cout = A·B + (A⊕B)·Cin
+ * ------------------------------------------------------------------------ */
+function buildFullAdder() {
+  const c = new Circuit('full', META.full, 6.15, {
+    minX: -7.7, maxX: 15.8, minZ: -4.8, maxZ: 6.2, titleZ: -4.15,
+    title: 'ADDITIONNEUR COMPLET', subtitle: 'full adder · 2 demi-additionneurs + 1 OR',
+    outlines: [
+      { x0: -2.0, x1: 2.0, z0: -3.65, z1: 4.6, label: 'demi-additionneur 1' },
+      { x0: 3.6, x1: 7.4, z0: -3.25, z1: 2.05, label: 'demi-additionneur 2' }
+    ]
+  });
+  const A = c.addInput('A', -6.2, -2.95);
+  const B = c.addInput('B', -6.2, 3.65);
+  const Cin = c.addInput('Cin', -6.2, 5.2);
+
+  const xor1 = c.addGate('XOR', 0, -2.5, { expr: 'A ⊕ B', chip: 'A⊕B', role: 'demi-additionneur 1 : somme partielle <b>A ⊕ B</b>' });
+  const and1 = c.addGate('AND', 0, 3.2, { expr: 'A · B', chip: 'A·B', role: 'demi-additionneur 1 : retenue si A et B valent 1' });
+  const xor2 = c.addGate('XOR', 5.5, -2.05, { expr: '(A⊕B) ⊕ Cin', role: 'demi-additionneur 2 : calcule la <b>somme S</b>' });
+  const and2 = c.addGate('AND', 5.5, 0.6, { expr: '(A⊕B) · Cin', chip: '(A⊕B)·Cin', role: 'demi-additionneur 2 : retenue venant de C<sub>in</sub>' });
+  const or1 = c.addGate('OR', 10, 1.05, { expr: 'A·B + (A⊕B)·Cin', role: 'réunit les deux retenues : <b>C<sub>out</sub></b>' });
+
+  const S = c.addOutput('S', 'somme', 14.3, -2.05);
+  const Cout = c.addOutput('Cout', 'retenue', 14.3, 1.05);
+
+  c.addNet('A', A, [
+    { pts: [A.out, [-4.2, -2.95]] },
+    { parent: 0, pts: [[-4.2, -2.95], xor1.pin(0)], sink: xor1.sink(0) },
+    { parent: 0, pts: [[-4.2, -2.95], [-4.2, 2.75], ...hopX(-3.2, 2.75), and1.pin(0)], sink: and1.sink(0) }
+  ]);
+  c.addNet('B', B, [
+    { pts: [B.out, [-3.2, 3.65]] },
+    { parent: 0, pts: [[-3.2, 3.65], and1.pin(1)], sink: and1.sink(1) },
+    { parent: 0, pts: [[-3.2, 3.65], [-3.2, -2.05], xor1.pin(1)], sink: xor1.sink(1) }
+  ]);
+  c.addNet('Cin', Cin, [
+    { pts: [Cin.out, [2.3, 5.2], ...hopZ(2.3, 3.2, -1), [2.3, 1.05]] },
+    { parent: 0, pts: [[2.3, 1.05], and2.pin(1)], sink: and2.sink(1) },
+    { parent: 0, pts: [[2.3, 1.05], [2.3, -1.6], ...hopX(3.0, -1.6), xor2.pin(1)], sink: xor2.sink(1) }
+  ]);
+  c.addNet('A⊕B', xor1, [
+    { pts: [xor1.out, [3.0, -2.5]] },
+    { parent: 0, pts: [[3.0, -2.5], xor2.pin(0)], sink: xor2.sink(0) },
+    { parent: 0, pts: [[3.0, -2.5], [3.0, 0.15], and2.pin(0)], sink: and2.sink(0) }
+  ]);
+  c.addNet('A·B', and1, [{ pts: [and1.out, [7.9, 3.2], [7.9, 1.5], or1.pin(1)], sink: or1.sink(1) }]);
+  c.addNet('(A⊕B)·Cin', and2, [{ pts: [and2.out, or1.pin(0)], sink: or1.sink(0) }]);
+  c.addNet('S', xor2, [{ pts: [xor2.out, S.pin], sink: S.sink }]);
+  c.addNet('Cout', or1, [{ pts: [or1.out, Cout.pin], sink: Cout.sink }]);
+  return c;
+}
+
+/* ---------------------------------------------------------------------------
+ * 8c. ADDITIONNEUR 4 BITS = 4 additionneurs complets en chaîne
+ *     Le bit 0 (unités) est à droite, comme quand on écrit un nombre.
+ *     La retenue Cout de chaque colonne devient la Cin de la colonne de gauche.
+ * ------------------------------------------------------------------------ */
+function buildAdder4() {
+  const xs = [6.9, 2.3, -2.3, -6.9];               // x des blocs, bit 0 -> bit 3
+  const ledX = [...xs, -11.5];                     // S0..S3 sous les blocs, S4 tout à gauche
+  const weights = ['2⁰ = 1', '2¹ = 2', '2² = 4', '2³ = 8', '2⁴ = 16'];
+  const c = new Circuit('add4', META.add4, 0, {
+    minX: -13.3, maxX: 11.7, minZ: -9.8, maxZ: 6.0, titleZ: -9.05,
+    title: 'ADDITIONNEUR 4 BITS',
+    subtitle: '4 additionneurs complets en chaîne · la retenue avance de droite à gauche',
+    texts: ledX.map((x, i) => ({ x, z: 5.6, text: weights[i] }))
+  }, 18);
+
+  // Interrupteurs (ordre A3..A0 puis B3..B0 : la « ligne » vaut A×16 + B)
+  const A = [], B = [];
+  for (let i = 3; i >= 0; i--) A[i] = c.addInput('A' + i, xs[i] - 0.6, -7.0, { rotated: true, tagSide: 'left' });
+  for (let i = 3; i >= 0; i--) B[i] = c.addInput('B' + i, xs[i] + 0.6, -4.6, { rotated: true, tagSide: 'right' });
+
+  const blocks = xs.map((x, i) => c.addBlock(i, x, 0));
+
+  const S = [];
+  for (let i = 4; i >= 0; i--) {
+    const cap = i === 4 ? 'dernière retenue, poids 16' : `chiffre de poids ${2 ** i}`;
+    S[i] = c.addOutput('S' + i, cap, ledX[i], 4.4, { pinTop: true, compact: true });
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const b = blocks[i];
+    c.addNet('A' + i, A[i], [{ pts: [A[i].out, b.pinA], sink: b.sink(0) }]);
+    c.addNet('B' + i, B[i], [{ pts: [B[i].out, b.pinB], sink: b.sink(1) }]);
+    b.sNet = c.addNet('S' + i, null, [{ pts: [b.outS, S[i].pin], sink: S[i].sink }]);
+    if (i < 3) {
+      // Retenue vers la colonne suivante (à gauche)
+      b.cNet = c.addNet('C' + (i + 1), null, [{ pts: [b.outCout, blocks[i + 1].pinCin], sink: blocks[i + 1].sink(2) }]);
+      c.addChip(b.cNet, `C<sub>${i + 1}</sub>`, [xs[i] - 2.3, 0.75, 0]);
+    } else {
+      // La dernière retenue devient le 5e bit du résultat (S4)
+      b.cNet = c.addNet('C4', null, [{ pts: [b.outCout, [ledX[4], 0], S[4].pin], sink: S[4].sink }]);
+    }
+  }
+  c.addConstZero('C<sub>0</sub>', xs[0] + 2.8, 0, blocks[0]);
+  return c;
+}
+
+/* ===========================================================================
+ * 9. DESCRIPTION PÉDAGOGIQUE DES CIRCUITS (panneau)
+ * ======================================================================== */
+const v = (x) => `<span class="v${x}">${x}</span>`;
+const res = (x) => `<span class="res${x ? ' on' : ''}">${x}</span>`;
+const eq = (lhs, formula, subst, r) =>
+  `<div class="eq"><div><span class="lhs">${lhs}</span> = ${formula}</div><div class="sub">= ${subst} = ${res(r)}</div></div>`;
+
+const EXAMPLES = [
+  [1, 1, '1 + 1'], [5, 2, '5 + 2'], [3, 1, '3 + 1'], [7, 1, '7 + 1'],
+  [6, 7, '6 + 7'], [9, 6, '9 + 6'], [15, 1, '15 + 1'], [15, 15, '15 + 15']
+];
+
+const META = {
+  add4: {
+    kind: 'add4',
+    lead: 'Quatre <b>additionneurs complets</b> (les boîtes « + ») en chaîne additionnent deux nombres de <b>4 bits</b>. La retenue <b>C<sub>out</sub></b> de chaque colonne devient la <b>C<sub>in</sub></b> de la colonne de gauche, comme quand on pose l\'addition à la main. Regarde la retenue se propager !'
+  },
+  half: {
+    lead: 'Additionne <b>deux bits</b> A et B. La porte <b>XOR</b> donne le chiffre des unités <b>S</b> (somme), la porte <b>AND</b> donne la <b>retenue C</b>.',
+    outOrder: ['C', 'S'],
+    outCaption: { C: 'retenue', S: 'somme' },
+    expected: ([A, B]) => ({ C: A & B, S: A ^ B }),
+    equations: ([A, B]) =>
+      eq('S', 'A ⊕ B', `${v(A)} ⊕ ${v(B)}`, A ^ B) +
+      eq('C', 'A · B', `${v(A)} · ${v(B)}`, A & B)
+  },
+  full: {
+    lead: 'Additionne <b>trois bits</b> : A, B et la retenue <b>C<sub>in</sub></b> venue de la colonne de droite. C\'est <b>deux demi-additionneurs</b> + une porte <b>OR</b> qui réunit les deux retenues.',
+    outOrder: ['Cout', 'S'],
+    outCaption: { Cout: 'retenue', S: 'somme' },
+    expected: ([A, B, C]) => ({ Cout: (A & B) | ((A ^ B) & C), S: A ^ B ^ C }),
+    equations: ([A, B, C]) =>
+      eq('S', 'A ⊕ B ⊕ C<sub>in</sub>', `${v(A)} ⊕ ${v(B)} ⊕ ${v(C)}`, A ^ B ^ C) +
+      eq('C<sub>out</sub>', 'A·B + (A⊕B)·C<sub>in</sub>', `${v(A & B)} + ${v(A ^ B)}·${v(C)}`, (A & B) | ((A ^ B) & C))
+  }
+};
+
+/* ===========================================================================
+ * 10. INTERFACE (panneau latéral)
+ * ======================================================================== */
+const $ = (id) => document.getElementById(id);
+const ui = {
+  active: null,
+  lastBusy: null,
+  els: {
+    lead: $('lead'), inputs: $('inputs'), outputs: $('outputs'), reading: $('reading'),
+    equations: $('equations'), truth: $('truth'),
+    nibbles: $('nibbles'), sum4: $('sum4'), reading4: $('reading4'), posee: $('posee')
+  },
+
+  // Construit le panneau pour le circuit actif
+  setCircuit(c) {
+    this.active = c;
+    const add4 = c.meta.kind === 'add4';
+    document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.circuit === c.id)));
+    document.querySelectorAll('[data-mode]').forEach((el) => { el.hidden = el.dataset.mode !== (add4 ? 'add4' : 'single'); });
+    this.els.lead.innerHTML = c.meta.lead;
+    if (add4) this.build4(c); else this.build1(c);
+
+    $('chkBlocksWrap').classList.toggle('disabled', c.id !== 'full');
+    $('chkBlocks').disabled = c.id !== 'full';
+    $('chkInterWrap').classList.toggle('disabled', c.id === 'half');
+    $('chkInter').disabled = c.id === 'half';
+
+    this.lastBusy = null;
+    this.refresh();
+  },
+
+  // Panneau d'un circuit à 1 bit (demi-additionneur, additionneur complet)
+  build1(c) {
+    const e = this.els;
+    e.inputs.innerHTML = c.inputs.map((s, i) =>
+      `<button class="io in" data-i="${i}" aria-pressed="false" title="Basculer ${s.name}">
+         <span class="nm">${fmtName(s.name)}</span><span class="track"><span class="knob"></span></span><span class="bit">0</span>
+       </button>`).join('');
+    e.inputs.querySelectorAll('button').forEach((b) =>
+      b.addEventListener('click', () => { stopAuto(); c.inputs[+b.dataset.i].toggle(); }));
+
+    e.outputs.innerHTML = c.meta.outOrder.map((n) =>
+      `<div class="io out" data-o="${n}"><span class="led"></span>
+         <span class="nm">${fmtName(n)}<small>${c.meta.outCaption[n]}</small></span><span class="bit">0</span></div>`).join('');
+
+    // Table de vérité
+    const n = c.inputs.length;
+    let html = '<thead><tr>' +
+      c.inputs.map((s) => `<th>${fmtName(s.name)}</th>`).join('') +
+      c.meta.outOrder.map((o, k) => `<th class="o${k === 0 ? ' sep' : ''}">${fmtName(o)}</th>`).join('') +
+      '</tr></thead><tbody>';
+    for (let r = 0; r < 1 << n; r++) {
+      const bits = [...Array(n)].map((_, i) => (r >> (n - 1 - i)) & 1);
+      const exp = c.meta.expected(bits);
+      html += `<tr data-r="${r}">` +
+        bits.map((b) => `<td class="i${b ? ' one' : ''}">${b}</td>`).join('') +
+        c.meta.outOrder.map((o, k) => `<td class="o${exp[o] ? ' one' : ''}${k === 0 ? ' sep' : ''}">${exp[o]}</td>`).join('') +
+        '</tr>';
+    }
+    e.truth.innerHTML = html + '</tbody>';
+    e.truth.querySelectorAll('tbody tr').forEach((tr) =>
+      tr.addEventListener('click', () => { stopAuto(); c.setRow(+tr.dataset.r); }));
+  },
+
+  // Panneau de l'additionneur 4 bits
+  build4(c) {
+    const e = this.els;
+    e.nibbles.innerHTML = ['A', 'B'].map((n) => `
+      <div class="nib" data-n="${n}">
+        <div class="nib-head"><span class="nm">${n}</span><span class="dec"></span>
+          <span class="step"><button data-d="-1" title="${n} − 1">−</button><button data-d="1" title="${n} + 1">+</button></span></div>
+        <div class="bits">${[3, 2, 1, 0].map((i) =>
+          `<button class="bitbtn" data-name="${n}${i}" title="Basculer ${n}${i}"><i>${n}<sub>${i}</sub></i><b>0</b></button>`).join('')}</div>
+      </div>`).join('');
+    e.nibbles.querySelectorAll('.bitbtn').forEach((b) =>
+      b.addEventListener('click', () => { stopAuto(); c.inputByName[b.dataset.name].toggle(); }));
+    e.nibbles.querySelectorAll('.step button').forEach((b) =>
+      b.addEventListener('click', () => {
+        stopAuto();
+        const n = b.closest('.nib').dataset.n, d = +b.dataset.d;
+        let a = c.nib('A'), bb = c.nib('B');
+        if (n === 'A') a = (a + d + 16) % 16; else bb = (bb + d + 16) % 16;
+        c.setAB(a, bb);
+      }));
+    e.sum4.innerHTML = c.outputs.map((o) =>
+      `<div class="ledcell" data-o="${o.name}" title="${o.caption}"><span class="led"></span><i>${fmtName(o.name)}</i><b>0</b></div>`).join('');
+  },
+
+  refresh4(c) {
+    const e = this.els;
+    const A = c.nib('A'), B = c.nib('B');
+    e.nibbles.querySelectorAll('.bitbtn').forEach((b) => {
+      const val = c.inputByName[b.dataset.name].value;
+      b.classList.toggle('on', !!val);
+      b.querySelector('b').textContent = val;
+    });
+    e.nibbles.querySelector('[data-n="A"] .dec').textContent = '= ' + A;
+    e.nibbles.querySelector('[data-n="B"] .dec').textContent = '= ' + B;
+
+    // Ce qu'affichent vraiment les LED (S4..S0)
+    const shown = c.outputs.map((o) => o.value);
+    e.sum4.querySelectorAll('.ledcell').forEach((el, k) => {
+      el.classList.toggle('on', !!shown[k]);
+      el.querySelector('b').textContent = shown[k];
+    });
+    const val = shown.reduce((v, b) => v * 2 + b, 0);
+    const sum = A + B;
+    const busy = c.busy();
+    e.reading4.innerHTML =
+      `<div class="calc">${A} + ${B} = <b>${sum}</b></div>` +
+      `<div class="shown ${!busy && val === sum ? 'ok' : ''}">${busy
+        ? 'La retenue se propage encore d\'une colonne à l\'autre…'
+        : `Le circuit affiche ${shown.join('')} = ${val} ${val === sum ? '✓' : ''}`}</div>` +
+      (sum > 15 ? '<div class="shown">Le résultat dépasse 15 : il faut un 5<sup>e</sup> bit, S<sub>4</sub> (la dernière retenue).</div>' : '');
+
+    // Addition posée, comme à la main (poids, retenues, A, B, résultat)
+    const bit = (x, i) => (x >> i) & 1;
+    const carry = [0];
+    for (let i = 0; i < 4; i++) carry[i + 1] = (bit(A, i) + bit(B, i) + carry[i]) >> 1;
+    const cols = [4, 3, 2, 1, 0];
+    let h = '<span></span>' + cols.map((i) => `<span class="w">${2 ** i}</span>`).join('') + '<span></span>';
+    h += '<span class="lab">retenues</span>' + cols.map((i) => `<span class="c">${i > 0 && carry[i] ? '1' : ''}</span>`).join('') + '<span></span>';
+    h += '<span class="lab">A</span><span></span>' + [3, 2, 1, 0].map((i) => `<span class="d">${bit(A, i)}</span>`).join('') + `<span class="dec">= ${A}</span>`;
+    h += '<span class="lab">+ B</span><span></span>' + [3, 2, 1, 0].map((i) => `<span class="d">${bit(B, i)}</span>`).join('') + `<span class="dec">= ${B}</span>`;
+    h += '<span class="line"></span>';
+    h += '<span class="lab">S</span>' + cols.map((i) => `<span class="d s${bit(sum, i) ? ' one' : ''}">${bit(sum, i)}</span>`).join('') + `<span class="dec">= ${sum}</span>`;
+    e.posee.innerHTML = h;
+  },
+
+  onCircuitChange(c) { if (c === this.active) this.refresh(); },
+
+  // Met à jour toutes les valeurs affichées
+  refresh() {
+    const c = this.active;
+    if (!c) return;
+    if (c.meta.kind === 'add4') return this.refresh4(c);
+    const e = this.els;
+    const bits = c.inputs.map((s) => s.value);
+
+    e.inputs.querySelectorAll('.io').forEach((el, i) => {
+      el.classList.toggle('on', !!bits[i]);
+      el.setAttribute('aria-pressed', String(!!bits[i]));
+      el.querySelector('.bit').textContent = bits[i];
+    });
+    c.meta.outOrder.forEach((n) => {
+      const val = c.outputMap[n].value;
+      const el = e.outputs.querySelector(`[data-o="${n}"]`);
+      el.classList.toggle('on', !!val);
+      el.querySelector('.bit').textContent = val;
+    });
+
+    // Lecture arithmétique : la somme attendue, écrite en binaire
+    const exp = c.meta.expected(bits);
+    const sum = bits.reduce((a, b) => a + b, 0);
+    const names = c.inputs.map((s) => fmtName(s.name)).join(' + ');
+    const digits = c.meta.outOrder.map((o) =>
+      `<span class="d"><b class="${exp[o] ? 'on' : ''}">${exp[o]}</b><i>${fmtName(o)}</i></span>`).join('');
+    const shown = c.meta.outOrder.map((o) => c.outputMap[o].value);
+    const match = c.meta.outOrder.every((o) => c.outputMap[o].value === exp[o]);
+    const busy = c.busy();
+    e.reading.innerHTML =
+      `<div class="calc">${names} = ${bits.join(' + ')} = <b>${sum}</b></div>` +
+      `<div class="binline">en binaire : <span class="bn">${digits}</span></div>` +
+      `<div class="shown ${match && !busy ? 'ok' : ''}">${busy
+        ? 'Le signal traverse encore les portes…'
+        : `Le circuit affiche ${shown.join(' ')} ${match ? '✓' : ''}`}</div>`;
+
+    e.equations.innerHTML = c.meta.equations(bits);
+
+    const row = c.row;
+    e.truth.querySelectorAll('tbody tr').forEach((tr, i) => tr.classList.toggle('current', i === row));
+  },
+
+  // Appelé à chaque image : état « propagation / stable »
+  tick() {
+    const c = this.active;
+    if (!c) return;
+    const busy = c.busy();
+    if (busy !== this.lastBusy) {
+      this.lastBusy = busy;
+      document.querySelectorAll('.status').forEach((st) => {
+        st.textContent = busy ? 'propagation…' : 'stable';
+        st.classList.toggle('busy', busy);
+      });
+      this.refresh();
+    }
+  }
+};
+
+$('examples').innerHTML =
+  EXAMPLES.map(([, , t], k) => `<button class="ex" data-k="${k}">${t}</button>`).join('') +
+  '<button class="ex" data-k="rnd">Au hasard</button>';
+$('examples').addEventListener('click', (e) => {
+  const b = e.target.closest('.ex');
+  if (!b) return;
+  stopAuto();
+  const r = () => Math.floor(Math.random() * 16);
+  if (b.dataset.k === 'rnd') circuits.add4.setAB(r(), r());
+  else circuits.add4.setAB(EXAMPLES[+b.dataset.k][0], EXAMPLES[+b.dataset.k][1]);
+});
+
+/* ===========================================================================
+ * 11. CONSTRUCTION DES CIRCUITS
+ * ======================================================================== */
+const circuits = { half: buildHalfAdder(), full: buildFullAdder(), add4: buildAdder4() };
+
+/* ===========================================================================
+ * 12. CAMÉRA : cadrage automatique et transitions douces
+ * ======================================================================== */
+const VIEW_DIR = new V3(-0.12, 1.15, 1.0).normalize();   // légèrement de biais, vue plongeante
+// Écran en portrait (téléphone) : on regarde depuis la gauche, le signal monte de bas en haut
+const VIEW_DIR_PORTRAIT = new V3(-1.0, 1.3, 0.12).normalize();
+const isPortrait = () => camera.aspect < 0.9;
+const viewDir = () => (isPortrait() ? VIEW_DIR_PORTRAIT : VIEW_DIR);
+// En portrait, les inscriptions des portes tournent et les étiquettes se placent
+// au-dessus / en dessous des composants pour rester lisibles
+function orientForAspect() {
+  const portrait = isPortrait();
+  for (const c of Object.values(circuits)) {
+    c.gates.forEach((g) => { g.label.rotation.z = portrait ? -Math.PI / 2 : 0; });
+    // En portrait, +z est vers la droite de l'écran : les étiquettes voisines s'écartent l'une de l'autre
+    const crowded = c.inputs.length === 3;
+    c.inputs.forEach((s) => {
+      if (s.customTag) return;
+      if (!portrait) { s.tag.position.set(-0.95, 0.3, 0); s.tag.center.set(1.08, 0.5); return; }
+      s.tag.position.set(-1.0, 0.3, 0);
+      const cx = crowded && s.name === 'B' ? 1.03 : crowded && s.name === 'Cin' ? -0.03 : 0.5;
+      s.tag.center.set(cx, 0);
+    });
+    c.outputs.forEach((o, i) => {
+      if (o.customTag) return;
+      if (!portrait) { o.tag.center.set(-0.08, 0.5); return; }
+      o.tag.center.set(i === 0 ? 0.97 : 0.03, 1);
+    });
+  }
+}
+let viewMode = 'half';
+
+// Cherche la position de caméra qui cadre au plus près la boîte « box »
+// (recherche par dichotomie sur la distance, puis recentrage de la cible).
+const _fitCam = new THREE.PerspectiveCamera();
+function viewFor(box) {
+  _fitCam.copy(camera);
+  const dir = viewDir();
+  const corners = [];
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(new V3(x, y, z));
+  const mx = 0.9, my = 0.78;                    // marges (NDC) : place pour la barre d'outils et l'aide
+  const target = box.getCenter(new V3()).setY(0);
+  const place = (dist) => {
+    _fitCam.position.copy(target).addScaledVector(dir, dist);
+    _fitCam.lookAt(target);
+    _fitCam.updateMatrixWorld();
+  };
+  const p = new V3();
+  let dist = 30;
+  for (let iter = 0; iter < 3; iter++) {
+    let lo = 2, hi = 250;
+    for (let k = 0; k < 32; k++) {
+      const mid = (lo + hi) / 2;
+      place(mid);
+      const fits = corners.every((c) => { p.copy(c).project(_fitCam); return Math.abs(p.x) <= mx && Math.abs(p.y) <= my; });
+      if (fits) hi = mid; else lo = mid;
+    }
+    dist = hi;
+    place(dist);
+    // Recentrage : le centre de l'image doit tomber au milieu de la boîte projetée
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const c of corners) { p.copy(c).project(_fitCam); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((x0 + x1) / 2, (y0 + y1) / 2), _fitCam);
+    const hit = ray.ray.intersectPlane(new THREE.Plane(new V3(0, 1, 0), 0), new V3());
+    if (hit) target.copy(hit);
+  }
+  return { target, position: target.clone().addScaledVector(dir, dist) };
+}
+function currentBox() {
+  if (viewMode === 'overview') return circuits.half.bounds.clone().union(circuits.full.bounds).union(circuits.add4.bounds);
+  return circuits[viewMode].bounds;
+}
+
+// On n'affiche que le circuit regardé (tous en vue d'ensemble) : la scène reste lisible.
+// keepActive : pendant un déplacement de caméra, on garde aussi le circuit de départ.
+function updateLabelVisibility(keepActive = false) {
+  for (const c of Object.values(circuits)) {
+    const shown = viewMode === 'overview' || viewMode === c.id;
+    if (shown) c.group.visible = true;
+    else if (!keepActive) c.group.visible = false;
+    c.chips.forEach((ch) => { ch.visible = $('chkInter').checked; });
+  }
+}
+
+const tween = { active: false, t: 0, dur: 1, p0: new V3(), p1: new V3(), t0: new V3(), t1: new V3() };
+function flyTo(view, dur = 1.1) {
+  tween.p0.copy(camera.position); tween.t0.copy(controls.target);
+  tween.p1.copy(view.position); tween.t1.copy(view.target);
+  tween.t = 0; tween.dur = dur; tween.active = true;
+}
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+controls.addEventListener('start', () => {   // l'utilisateur reprend la main
+  if (tween.active) { tween.active = false; updateLabelVisibility(); }
+});
+
+function selectCircuit(id, { fly = true } = {}) {
+  ui.setCircuit(circuits[id]);
+  if (fly) { viewMode = id; flyTo(viewFor(currentBox())); }
+  $('btnOverview').setAttribute('aria-pressed', String(viewMode === 'overview'));
+  updateLabelVisibility(true);
+}
+
+/* ===========================================================================
+ * 13. INTERACTIONS : clic sur les objets 3D, survol, clavier, boutons
+ * ======================================================================== */
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const tooltip = $('tooltip');
+let downPos = null;
+let hovered = null;
+let lastMove = null;
+
+function pick(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  pointer.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+  const hit = raycaster.intersectObjects(pickables, false).find((h) => shown(h.object));
+  return hit ? hit.object.userData.pick : null;
+}
+
+const bitSpan = (x) => `<span class="k${x}">${x}</span>`;
+function tooltipHTML(p) {
+  const t = p.target;
+  if (p.kind === 'switch') {
+    return `<div class="t">Entrée ${fmtName(t.name)} = ${bitSpan(t.value)}</div>Clic pour basculer l'interrupteur (0 ↔ 1).`;
+  }
+  if (p.kind === 'led') {
+    return `<div class="t">Sortie ${fmtName(t.name)} = ${bitSpan(t.value)}</div>${t.caption ? t.caption[0].toUpperCase() + t.caption.slice(1) + '. ' : ''}La lampe s'allume en vert quand la sortie vaut 1.`;
+  }
+  if (p.kind === 'gate') {
+    const info = GATE_INFO[t.type];
+    return `<div class="t">Porte ${info.fr}</div>${info.rule}<br>Ici, elle ${t.opts.role}.<br>` +
+      `Entrées : ${bitSpan(t.inputs[0])} et ${bitSpan(t.inputs[1])} → sortie : ${bitSpan(t.output)}`;
+  }
+  if (p.kind === 'block') {
+    const [a, b, ci] = t.inputs;
+    return `<div class="t">Additionneur complet n° ${t.bit} (colonne de poids ${2 ** t.bit})</div>` +
+      `C'est le circuit de l'onglet « Additionneur complet », dessiné comme une boîte « + ».<br>` +
+      `A=${bitSpan(a)} B=${bitSpan(b)} C<sub>in</sub>=${bitSpan(ci)} → S=${bitSpan(t.s)}, C<sub>out</sub>=${bitSpan(t.c)}`;
+  }
+  if (p.kind === 'const') {
+    return `<div class="t">Retenue d'entrée C<sub>0</sub> = 0 (fixe)</div>La colonne des unités ne reçoit pas de retenue : son entrée C<sub>in</sub> est reliée à 0.`;
+  }
+  if (p.kind === 'wire') {
+    return `<div class="t">Fil « ${fmtName(t.label)} » = ${bitSpan(t.value)}</div>${t.value ? 'Orange : le fil transporte un 1.' : 'Gris foncé : le fil transporte un 0.'}`;
+  }
+  return '';
+}
+
+function updateHover() {
+  if (!lastMove) return;
+  const { x, y } = lastMove;
+  lastMove = null;
+  const p = pick(x, y);
+  if (hovered && hovered.kind === 'switch') hovered.target.hover = false;
+  hovered = p;
+  if (p && p.kind === 'switch') p.target.hover = true;
+  renderer.domElement.style.cursor = p && p.kind === 'switch' ? 'pointer' : '';
+  if (p) {
+    const r = viewport.getBoundingClientRect();
+    tooltip.innerHTML = tooltipHTML(p);
+    const tx = Math.min(x - r.left, r.width - 290);
+    tooltip.style.left = tx + 'px';
+    tooltip.style.top = Math.min(y - r.top, r.height - 120) + 'px';
+    tooltip.classList.add('show');
+  } else {
+    tooltip.classList.remove('show');
+  }
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downPos) return;
+  const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+  downPos = null;
+  if (moved > 6) return;                       // c'était une rotation, pas un clic
+  const p = pick(e.clientX, e.clientY);
+  if (p && p.kind === 'switch') {
+    stopAuto();
+    const c = p.target.circuit;
+    if (ui.active !== c) selectCircuit(c.id, { fly: viewMode !== 'overview' });
+    p.target.toggle();
+    lastMove = { x: e.clientX, y: e.clientY };
+  }
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return;
+  lastMove = { x: e.clientX, y: e.clientY };
+});
+renderer.domElement.addEventListener('pointerleave', () => {
+  tooltip.classList.remove('show');
+  if (hovered && hovered.kind === 'switch') hovered.target.hover = false;
+  hovered = null;
+});
+
+// Onglets
+document.querySelectorAll('.tabs button').forEach((b) =>
+  b.addEventListener('click', () => { stopAuto(); selectCircuit(b.dataset.circuit); }));
+
+// Boutons de vue
+$('btnOverview').addEventListener('click', () => {
+  viewMode = viewMode === 'overview' ? ui.active.id : 'overview';
+  $('btnOverview').setAttribute('aria-pressed', String(viewMode === 'overview'));
+  updateLabelVisibility(true);
+  flyTo(viewFor(currentBox()));
+});
+$('btnRecenter').addEventListener('click', () => flyTo(viewFor(currentBox())));
+
+// Vitesse de simulation
+$('speed').addEventListener('input', (e) => {
+  sim.rate = parseFloat(e.target.value);
+  $('speedOut').textContent = '×' + sim.rate;
+});
+
+// Options d'affichage
+$('chkInter').addEventListener('change', () => updateLabelVisibility(tween.active));
+$('chkBlocks').addEventListener('change', (e) => circuits.full.setOutlines(e.target.checked));
+
+// Remise à zéro
+document.querySelectorAll('.js-reset').forEach((b) => b.addEventListener('click', () => { stopAuto(); ui.active.setRow(0); }));
+
+// Parcours automatique de la table de vérité (pratique en classe)
+const auto = { on: false, idle: 0, ex: -1 };
+function syncAutoButtons() {
+  document.querySelectorAll('.js-auto').forEach((b) => {
+    b.setAttribute('aria-pressed', String(auto.on));
+    b.textContent = auto.on ? '⏸ Arrêter' : b.dataset.label;
+  });
+}
+function stopAuto() { auto.on = false; syncAutoButtons(); }
+function toggleAuto() {
+  if (auto.on) return stopAuto();
+  auto.on = true; auto.idle = 0.6;
+  syncAutoButtons();
+}
+document.querySelectorAll('.js-auto').forEach((b) => b.addEventListener('click', toggleAuto));
+function updateAuto(dt) {
+  if (!auto.on) return;
+  const c = ui.active;
+  if (c.busy()) { auto.idle = 0; return; }
+  auto.idle += dt;
+  const add4 = c.meta.kind === 'add4';
+  if (auto.idle > (add4 ? 2.2 : 1.4)) {
+    auto.idle = 0;
+    if (add4) {
+      auto.ex = (auto.ex + 1) % EXAMPLES.length;
+      c.setAB(EXAMPLES[auto.ex][0], EXAMPLES[auto.ex][1]);
+    } else {
+      c.setRow((c.row + 1) % (1 << c.inputs.length));
+    }
+  }
+}
+
+// Raccourcis clavier
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.matches('input, textarea, select')) return;
+  const c = ui.active;
+  const k = e.key.toLowerCase();
+  const add4 = c.meta.kind === 'add4';
+  if (add4 && (k === 'a' || k === 'b')) {
+    stopAuto();
+    const a = c.nib('A'), b = c.nib('B');
+    if (k === 'a') c.setAB((a + 1) % 16, b); else c.setAB(a, (b + 1) % 16);
+  }
+  else if (k === 'a') { stopAuto(); c.inputs[0].toggle(); }
+  else if (k === 'b') { stopAuto(); c.inputs[1].toggle(); }
+  else if (k === 'c' && c.inputs[2] && !add4) { stopAuto(); c.inputs[2].toggle(); }
+  else if (k === '1') { stopAuto(); selectCircuit('half'); }
+  else if (k === '2') { stopAuto(); selectCircuit('full'); }
+  else if (k === '3') { stopAuto(); selectCircuit('add4'); }
+  else if (k === 'o') { $('btnOverview').click(); }
+  else if (k === 'r') { $('btnRecenter').click(); }
+  else if (k === ' ' && !e.target.matches('button')) { e.preventDefault(); toggleAuto(); }
+});
+
+/* ===========================================================================
+ * 14. REDIMENSIONNEMENT (mise en page responsive)
+ * ======================================================================== */
+function resize() {
+  const w = viewport.clientWidth, h = viewport.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h);
+  labelRenderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(() => {
+  const wasPortrait = isPortrait(), before = camera.aspect;
+  resize();
+  orientForAspect();
+  // Si le format change beaucoup (rotation d'écran…), on recadre
+  if ((wasPortrait !== isPortrait() || Math.abs(before - camera.aspect) > 0.25) && !tween.active) flyTo(viewFor(currentBox()), 0.6);
+}).observe(viewport);
+resize();
+orientForAspect();
+
+/* ===========================================================================
+ * 15. BOUCLE D'ANIMATION
+ * ======================================================================== */
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+
+  sim.advance(dt);
+  updateAuto(dt);
+  for (const c of Object.values(circuits)) c.update(dt);
+  ui.tick();
+  updateHover();
+
+  if (tween.active) {
+    tween.t = Math.min(1, tween.t + dt / tween.dur);
+    const k = ease(tween.t);
+    camera.position.lerpVectors(tween.p0, tween.p1, k);
+    controls.target.lerpVectors(tween.t0, tween.t1, k);
+    if (tween.t >= 1) { tween.active = false; updateLabelVisibility(); }
+  }
+  controls.update();
+
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+
+// Démarrage : vue d'ensemble, puis zoom sur le demi-additionneur
+viewMode = 'overview';
+const startView = viewFor(currentBox());
+camera.position.copy(startView.position).addScaledVector(viewDir(), 14);
+controls.target.copy(startView.target);
+ui.setCircuit(circuits.half);
+renderer.setAnimationLoop(loop);
+setTimeout(() => selectCircuit('half'), 700);
+
+$('loading').remove();
+window.__adderReady = true;
+
+// Accès depuis la console du navigateur (expérimentation, tests)
+window.adderDemo = { sim, circuits, ui, selectCircuit, camera, controls, tween };
+</script>
+</body>
+</html>
