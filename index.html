@@ -38,12 +38,9 @@
   .body { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
   .body h2 { margin: 0; font-size: 21px; letter-spacing: -0.01em; }
   .body p { margin: 0; font-size: 14.5px; line-height: 1.55; color: #4a5562; }
-  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-  .tags span { font: 600 11.5px var(--sans); padding: 3px 9px; border-radius: 999px; background: #f2efe8; color: #5b6573; }
   .go { margin-top: auto; padding-top: 10px; font: 700 14px var(--sans); color: var(--one); }
   .legend { display: flex; flex-wrap: wrap; gap: 18px; margin: 34px 0 0; font-size: 13px; color: var(--muted); }
   .legend i { display: inline-block; width: 22px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 7px; }
-  footer { margin-top: 26px; font-size: 12.5px; color: #8a919a; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -73,7 +70,6 @@
       <div class="body">
         <h2>Alarme de la base martienne</h2>
         <p>L'activité « Vous êtes ingénieur·e à la NASA » : traduire 5 conditions en portes ET, OU, NON et construire un seul circuit qui déclenche l'alarme.</p>
-        <div class="tags"><span>Pas à pas (13 étapes)</span><span>Simulation libre</span><span>Défi : prédis l'alarme</span></div>
         <div class="go">Ouvrir l'animation →</div>
       </div>
     </a>
@@ -101,7 +97,6 @@
       <div class="body">
         <h2>Additionneurs binaires</h2>
         <p>Comment un circuit calcule 1 + 1 = 10 : demi-additionneur, additionneur complet, puis quatre additionneurs en chaîne pour additionner deux nombres de 4 bits.</p>
-        <div class="tags"><span>Demi-additionneur</span><span>Additionneur complet</span><span>Additionneur 4 bits</span></div>
         <div class="go">Ouvrir l'animation →</div>
       </div>
     </a>
@@ -113,11 +108,6 @@
     <span><i style="background:var(--green)"></i>sortie à 1</span>
     <span><i style="background:var(--red)"></i>alarme</span>
   </div>
-
-  <footer>
-    Animations réalisées avec <a href="https://threejs.org" style="color:inherit">Three.js</a> · fonctionnent dans un navigateur récent (connexion internet nécessaire).<br />
-    Astuce : glisser pour tourner la scène, molette pour zoomer, clic sur les interrupteurs pour changer les entrées.
-  </footer>
 </main>
 </body>
 </html>
