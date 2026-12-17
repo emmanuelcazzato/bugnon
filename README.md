@@ -9,6 +9,7 @@ Visualisations 3D interactives pour le cours d'architecture des ordinateurs : on
 | [`index.html`](index.html) | page d'accueil qui mène aux deux animations |
 | [`alarme-nasa.html`](alarme-nasa.html) | **Alarme de la base martienne** : l'activité « Vous êtes ingénieur·e à la NASA » |
 | [`additionneurs.html`](additionneurs.html) | **Additionneurs binaires** : demi-additionneur, additionneur complet, additionneur 4 bits |
+| [`multiplexeur.html`](multiplexeur.html) | **Multiplexeur** : choisir A ou B avec un bit de contrôle, puis choisir entre un OU et un ET |
 
 ## Alarme de la base martienne
 
@@ -42,6 +43,4 @@ Raccourcis : `A` `B` `C` basculer les entrées (en 4 bits : `A` / `B` ajoutent 1
 - un point sur un fil = fils reliés ; un petit pont = fils qui se croisent **sans** être reliés ;
 - chaque porte a un petit délai de propagation : on voit le temps nécessaire au signal pour traverser le circuit.
 
-## Technique
 
-Fichiers HTML autonomes, [Three.js](https://threejs.org) r187 chargé depuis jsDelivr (connexion internet nécessaire). Aucune installation : il suffit d'ouvrir les fichiers dans un navigateur récent.
