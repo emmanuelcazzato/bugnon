@@ -281,11 +281,18 @@
   .tt th { font: 800 13px var(--sans); padding: 7px 4px; background: #f2efe8; }
   .tt th:first-child { border-top-left-radius: 8px; }
   .tt th:last-child { border-top-right-radius: 8px; }
-  .tt th.o { background: #e2ddd2; }
+  .tt th.in { background: #f0dcef; }
+  .tt th.o { background: #ddefd6; }
+  .tt th.m { background: #f2efe8; font-size: 11.5px; }
+  .tt .msep { border-left: 1px dashed #c9c1b2; }
+  .tt td.ty { background: #fff4a6; font-weight: 800; }
+  .tt td.tb { background: #cfe0f5; font-weight: 800; }
   .tt td { padding: 5px 4px; border-top: 1px solid #f0ece4; cursor: pointer; transition: background 0.2s; }
   .tt .sep { border-left: 2px solid var(--ink); }
-  .tt tbody tr:hover td { background: #faf5ec; }
-  .tt tr.current td { background: #fff0e0; font-weight: 800; }
+  .tt tbody tr:hover td:not(.ty):not(.tb) { background: #faf5ec; }
+  .tt tbody tr:hover td { filter: brightness(0.97); }
+  .tt tr.current td { font-weight: 800; box-shadow: inset 0 2px 0 var(--one), inset 0 -2px 0 var(--one); }
+  .tt tr.current td:not(.ty):not(.tb) { background: #fff0e0; }
   .tt tr.current td.i.one { color: var(--one); }
   .tt tr.current td.o.one { background: var(--green); color: #fff; }
   .tt-foot { display: flex; gap: 8px; margin-top: 10px; }
@@ -1366,28 +1373,32 @@ const eq = (lhs, formula, subst, r) =>
 const META = {
   mux: {
     lead: 'Un <b>multiplexeur</b> choisit une valeur parmi deux. Le bit de contrôle <b>Op</b> décide : quand <b>Op = 0</b>, Z prend la valeur de <b>A</b> ; quand <b>Op = 1</b>, Z prend la valeur de <b>B</b>. Chaque porte AND est un <b>filtre</b> : elle laisse passer son signal seulement si son entrée de contrôle vaut 1.',
-    keys: ['a', 'b', 'p'],
+    keys: ['p', 'a', 'b'],
     outOrder: ['Z'],
     outCaption: { Z: 'sortie' },
-    expected: ([A, B, Op]) => ({ Z: Op ? B : A }),
-    equations: ([A, B, Op]) =>
+    mids: [],
+    tone: [['Op', 'A', 'Z'], ['Op', 'B', 'Z']],   // colonnes colorées quand Op = 0 (jaune) / Op = 1 (bleu)
+    expected: ([Op, A, B]) => ({ Z: Op ? B : A }),
+    equations: ([Op, A, B]) =>
       eq('A · NON Op', 'A ET (NON Op)', `${v(A)} · ${v(1 - Op)}`, A & (1 - Op)) +
       eq('B · Op', 'B ET Op', `${v(B)} · ${v(Op)}`, B & Op) +
       eq('Z', '(A · NON Op) + (B · Op)', `${v(A & (1 - Op))} + ${v(B & Op)}`, Op ? B : A),
-    reading: ([A, B, Op], exp) =>
+    reading: ([Op, A, B], exp) =>
       `<div class="calc">Op = <b>${Op}</b> → Z prend la valeur de <b>${Op ? 'B' : 'A'}</b> =&nbsp;<b>${exp.Z}</b></div>`
   },
   alu: {
     lead: 'Le <b>OU</b> et le <b>ET</b> calculent en même temps. Le multiplexeur choisit lequel des deux résultats arrive en Z : <b>Op = 0</b> donne X OU Y, <b>Op = 1</b> donne X ET Y. Une seule sortie, plusieurs opérations possibles : c\'est le principe de l\'ALU.',
-    keys: ['x', 'y', 'p'],
+    keys: ['p', 'x', 'y'],
     outOrder: ['Z'],
     outCaption: { Z: 'résultat' },
-    expected: ([X, Y, Op]) => ({ Z: Op ? X & Y : X | Y }),
-    equations: ([X, Y, Op]) =>
+    mids: [['X OU Y', ([, X, Y]) => X | Y], ['X ET Y', ([, X, Y]) => X & Y]],
+    tone: [['Op', 'X OU Y', 'Z'], ['Op', 'X ET Y', 'Z']],
+    expected: ([Op, X, Y]) => ({ Z: Op ? X & Y : X | Y }),
+    equations: ([Op, X, Y]) =>
       eq('X + Y', 'X OU Y', `${v(X)} + ${v(Y)}`, X | Y) +
       eq('X · Y', 'X ET Y', `${v(X)} · ${v(Y)}`, X & Y) +
       eq('Z', '(X+Y) · NON Op + (X·Y) · Op', `${v(X | Y)} · ${v(1 - Op)} + ${v(X & Y)} · ${v(Op)}`, Op ? X & Y : X | Y),
-    reading: ([X, Y, Op], exp) =>
+    reading: ([Op, X, Y], exp) =>
       `<div class="calc">Op = <b>${Op}</b> → on garde le <b>${Op ? 'ET' : 'OU'}</b> : ${X} ${Op ? 'ET' : 'OU'} ${Y} =&nbsp;<b>${exp.Z}</b></div>`
   }
 };
@@ -1406,9 +1417,9 @@ function buildMux() {
       { x0: 0.35, x1: 4.0, z0: 0.8, z1: 3.5, label: 'filtre de B' }
     ]
   });
+  const Op = c.addInput('Op', -6.2, 0);
   const A = c.addInput('A', -6.2, -2.65);
   const B = c.addInput('B', -6.2, 2.65);
-  const Op = c.addInput('Op', -6.2, 0);
 
   const not = c.addGate('NOT', -2.0, 0, { expr: 'NON Op', role: 'inverse Op : elle vaut <b>1</b> quand Op = 0, et <b>0</b> quand Op = 1' });
   const fa = c.addGate('AND', 2.2, -2.2, { expr: 'A · NON Op', filter: 1, role: 'est le <b>filtre de A</b> : elle laisse passer A seulement quand Op = 0' });
@@ -1444,9 +1455,9 @@ function buildAluChoice() {
       { x0: 7.25, x1: 10.75, z0: 0.8, z1: 3.5, label: 'filtre du ET' }
     ]
   }, 15);
+  const Op = c.addInput('Op', -6.2, 4.4);
   const X = c.addInput('X', -6.2, -2.15);
   const Y = c.addInput('Y', -6.2, 2.15);
-  const Op = c.addInput('Op', -6.2, 4.4);
 
   const or1 = c.addGate('OR', 0, -1.7, { expr: 'X + Y', chip: 'X+Y', role: 'calcule <b>X OU Y</b>, en permanence' });
   const and1 = c.addGate('AND', 0, 1.7, { expr: 'X · Y', chip: 'X·Y', role: 'calcule <b>X ET Y</b>, en permanence' });
@@ -1525,18 +1536,24 @@ const ui = {
       `<div class="io out" data-o="${n}"><span class="led"></span>
          <span class="nm">${fmtName(n)}<small>${c.meta.outCaption[n]}</small></span><span class="bit">0</span></div>`).join('');
 
-    // Table de vérité
+    // Table de vérité, dans l'ordre du cours : Op d'abord (quatre lignes à 0, puis quatre à 1).
+    // Lignes Op = 0 en jaune, lignes Op = 1 en bleu, sur les colonnes que Z recopie.
     const n = c.inputs.length;
+    const mids = c.meta.mids;
     let html = '<thead><tr>' +
-      c.inputs.map((s) => `<th>${fmtName(s.name)}</th>`).join('') +
+      c.inputs.map((s) => `<th class="in">${fmtName(s.name)}</th>`).join('') +
+      mids.map(([name], k) => `<th class="m${k === 0 ? ' msep' : ''}">${name}</th>`).join('') +
       c.meta.outOrder.map((o, k) => `<th class="o${k === 0 ? ' sep' : ''}">${fmtName(o)}</th>`).join('') +
       '</tr></thead><tbody>';
     for (let r = 0; r < 1 << n; r++) {
       const bits = [...Array(n)].map((_, i) => (r >> (n - 1 - i)) & 1);
       const exp = c.meta.expected(bits);
+      const toned = c.meta.tone[bits[0]];
+      const tone = (name) => (toned.includes(name) ? (bits[0] ? ' tb' : ' ty') : '');
       html += `<tr data-r="${r}">` +
-        bits.map((b) => `<td class="i${b ? ' one' : ''}">${b}</td>`).join('') +
-        c.meta.outOrder.map((o, k) => `<td class="o${exp[o] ? ' one' : ''}${k === 0 ? ' sep' : ''}">${exp[o]}</td>`).join('') +
+        bits.map((b, i) => `<td class="i${b ? ' one' : ''}${tone(c.inputs[i].name)}">${b}</td>`).join('') +
+        mids.map(([name, f], k) => `<td class="m${k === 0 ? ' msep' : ''}${tone(name)}">${f(bits)}</td>`).join('') +
+        c.meta.outOrder.map((o, k) => `<td class="o${exp[o] ? ' one' : ''}${k === 0 ? ' sep' : ''}${tone(o)}">${exp[o]}</td>`).join('') +
         '</tr>';
     }
     e.truth.innerHTML = html + '</tbody>';
