@@ -6,7 +6,7 @@ Visualisations 3D interactives pour le cours d'architecture des ordinateurs : on
 
 | Page | Contenu |
 |---|---|
-| [`index.html`](index.html) | page d'accueil qui mène aux deux animations |
+| [`index.html`](index.html) | page d'accueil qui mène aux trois animations |
 | [`alarme-nasa.html`](alarme-nasa.html) | **Alarme de la base martienne** : l'activité « Vous êtes ingénieur·e à la NASA » |
 | [`additionneurs.html`](additionneurs.html) | **Additionneurs binaires** : demi-additionneur, additionneur complet, additionneur 4 bits |
 | [`multiplexeur.html`](multiplexeur.html) | **Multiplexeur** : choisir A ou B avec un bit de contrôle, puis choisir entre un OU et un ET |
