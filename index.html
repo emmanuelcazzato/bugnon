@@ -47,7 +47,7 @@
 <main>
   <div class="kicker">Architecture des ordinateurs · visualisations 3D interactives</div>
   <h1>Des portes logiques <span>au calcul</span></h1>
-  <p class="lead">Deux animations pour voir le signal traverser les portes logiques : on bascule des interrupteurs, les fils s'allument et le résultat apparaît en direct.</p>
+  <p class="lead">Trois animations pour voir le signal traverser les portes logiques : on bascule des interrupteurs, les fils s'allument et le résultat apparaît en direct.</p>
 
   <div class="grid">
     <a class="card" href="alarme-nasa.html">
@@ -97,6 +97,30 @@
       <div class="body">
         <h2>Additionneurs binaires</h2>
         <p>Comment un circuit calcule 1 + 1 = 10 : demi-additionneur, additionneur complet, puis quatre additionneurs en chaîne pour additionner deux nombres de 4 bits.</p>
+        <div class="go">Ouvrir l'animation →</div>
+      </div>
+    </a>
+
+    <a class="card" href="multiplexeur.html">
+      <div class="visual">
+        <svg width="250" height="110" viewBox="0 0 250 110" aria-hidden="true">
+          <g fill="none" stroke-width="5" stroke-linecap="round">
+            <path d="M20 30 H100" stroke="#ff8a1f"/>
+            <path d="M20 80 H100" stroke="#3b4350"/>
+            <path d="M130 108 V88" stroke="#ff8a1f"/>
+            <path d="M160 55 H214" stroke="#ff8a1f"/>
+          </g>
+          <path d="M100 14 L160 30 V80 L100 96 Z" fill="#c8dbf6" stroke="#9db7e0" stroke-width="2"/>
+          <text x="118" y="60" font-family="system-ui,sans-serif" font-weight="800" font-size="13" fill="#1f2933">MUX</text>
+          <circle cx="226" cy="55" r="12" fill="#22c55e"/><circle cx="226" cy="55" r="20" fill="#22c55e" opacity=".18"/>
+          <g font-family="system-ui,sans-serif" font-weight="800" font-size="12" fill="#3d6fd6">
+            <text x="4" y="34">A</text><text x="4" y="84">B</text><text x="138" y="106">Op</text>
+          </g>
+        </svg>
+      </div>
+      <div class="body">
+        <h2>Multiplexeur</h2>
+        <p>Comment un circuit choisit entre deux valeurs : le bit de contrôle Op ouvre un filtre (porte AND) et ferme l'autre. Puis le même principe pour choisir entre un OU et un ET.</p>
         <div class="go">Ouvrir l'animation →</div>
       </div>
     </a>
