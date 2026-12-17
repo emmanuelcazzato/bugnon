@@ -1,0 +1,1917 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2933'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23ff8a1f'/%3E%3C/svg%3E" />
+<title>Le multiplexeur en 3D — choisir une valeur parmi deux</title>
+
+<!--
+  ===========================================================================
+  Visualisation 3D interactive : le multiplexeur (choisir A ou B) et un
+  circuit avec sélecteur (ET ou OU au choix).
+  - Three.js chargé depuis un CDN (import map ci-dessous) : une connexion
+    internet est nécessaire au premier chargement.
+  - Tout le reste (géométrie, textures, interface) est généré dans ce fichier.
+
+  Conventions visuelles (les mêmes que dans les autres animations du cours) :
+    fil ORANGE = 1, fil GRIS FONCÉ = 0, sortie VERTE = 1.
+    Point sur un fil = connexion ; petit pont = deux fils qui se croisent
+    sans être reliés.
+  ===========================================================================
+-->
+
+<style>
+  /* ---------------------------------------------------------------------
+     1. Variables de thème (ambiance « cahier de laboratoire »)
+     --------------------------------------------------------------------- */
+  :root {
+    --paper: #f6f3ec;
+    --card: #ffffff;
+    --ink: #1f2933;
+    --muted: #66717e;
+    --line: #e5dfd3;
+    --one: #f2851d;        /* signal à 1 : orange */
+    --one-soft: #fff1e2;
+    --zero: #3b4350;       /* signal à 0 : gris foncé */
+    --green: #1faa52;      /* sortie à 1 */
+    --green-soft: #e3f6ea;
+    --radius: 14px;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: var(--sans);
+    color: var(--ink);
+    background: var(--paper);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------------------------------------------------------------------
+     2. Mise en page : en-tête + vue 3D + panneau latéral
+     --------------------------------------------------------------------- */
+  #app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+  }
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.65);
+  }
+  header .logo {
+    width: 38px; height: 38px; border-radius: 10px;
+    display: grid; place-items: center;
+    background: var(--ink); color: #fff;
+    font: 700 14px var(--mono); letter-spacing: -0.04em;
+    flex: none;
+  }
+  header .logo span { color: var(--one); }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  header p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  header .spacer { flex: 1; }
+  header .legend-mini { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  header .legend-mini i { display: inline-block; width: 18px; height: 5px; border-radius: 3px; vertical-align: middle; margin-right: 5px; }
+
+  #viewport { position: relative; overflow: hidden; min-height: 0; background: var(--paper); }
+  #viewport > canvas { display: block; touch-action: none; }
+
+  #panel {
+    overflow-y: auto;
+    padding: 16px;
+    border-left: 1px solid var(--line);
+    background: #faf8f3;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Petits écrans : la vue 3D passe au-dessus, le panneau en dessous */
+  @media (max-width: 980px) {
+    #app { grid-template-columns: 1fr; grid-template-rows: auto 58vh auto; height: auto; min-height: 100vh; }
+    #viewport { min-height: 340px; }
+    #panel { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+    header .legend-mini { display: none; }
+  }
+  @media (max-width: 560px) {
+    header { padding: 10px 14px; }
+    header p { display: none; }
+    #hint .desktop { display: none; }
+  }
+  @media (min-width: 561px) { #hint .touch { display: none; } }
+  @media (max-width: 560px) {
+    .tag { font-size: 12px; padding: 2px 4px 2px 7px; gap: 4px; }
+    .tag .bit { font-size: 11.5px; min-width: 18px; padding: 1px 5px; }
+    .tag .cap { display: none; }
+    .chip { font-size: 9.5px; padding: 1px 5px; }
+    #toolbar .tbtn { padding: 6px 9px; font-size: 11.5px; }
+  }
+
+  /* ---------------------------------------------------------------------
+     3. Éléments superposés à la vue 3D
+     --------------------------------------------------------------------- */
+  #toolbar { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; z-index: 5; flex-wrap: wrap; justify-content: flex-end; }
+  .tbtn {
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 7px 11px;
+    font: 600 12.5px var(--sans);
+    color: var(--ink);
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(31, 41, 51, 0.06);
+  }
+  .tbtn:hover { background: #fff; border-color: #d4ccbc; }
+  .tbtn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  #hint {
+    position: absolute; left: 12px; bottom: 12px; z-index: 5;
+    font-size: 12px; color: var(--muted);
+    background: rgba(255, 255, 255, 0.88);
+    padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line);
+  }
+  #hint kbd {
+    font: 600 11px var(--mono); padding: 1px 5px; border-radius: 4px;
+    background: #f1eee7; border: 1px solid #ddd6c8;
+  }
+
+  #tooltip {
+    position: absolute; z-index: 10; pointer-events: none;
+    max-width: 270px;
+    background: #1f2933; color: #fff;
+    font-size: 12.5px; line-height: 1.45;
+    padding: 9px 11px; border-radius: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+    opacity: 0; transform: translate(14px, 14px);
+    transition: opacity 0.12s;
+  }
+  #tooltip.show { opacity: 1; }
+  #tooltip .t { font-weight: 700; margin-bottom: 3px; }
+  #tooltip .k1 { color: #ffb36b; font-weight: 700; }
+  #tooltip .k0 { color: #aab4c0; font-weight: 700; }
+
+  #loading {
+    position: absolute; inset: 0; z-index: 20;
+    display: grid; place-items: center; text-align: center;
+    background: var(--paper); color: var(--muted); font-size: 14px; line-height: 1.6;
+  }
+
+  /* Étiquettes 3D (CSS2DRenderer) */
+  #labels { position: absolute; top: 0; left: 0; pointer-events: none; }
+  .tag {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 6px 4px 10px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    box-shadow: 0 2px 8px rgba(31, 41, 51, 0.10);
+    font: 800 15px var(--sans);
+    color: var(--ink);
+    white-space: nowrap;
+    user-select: none;
+  }
+  .tag.in { pointer-events: auto; cursor: pointer; }
+  .tag .cap { font-weight: 500; font-size: 11px; color: var(--muted); }
+  .tag .bit {
+    font: 700 14px var(--mono);
+    min-width: 24px; text-align: center;
+    padding: 2px 7px; border-radius: 999px;
+    background: #e8ebee; color: var(--zero);
+    transition: background 0.25s, color 0.25s;
+  }
+  .tag.in.on { border-color: var(--one); }
+  .tag.in.on .bit { background: var(--one); color: #fff; }
+  .tag.out.on { border-color: var(--green); }
+  .tag.out.on .bit { background: var(--green); color: #fff; }
+  .chip {
+    font: 600 11.5px var(--mono);
+    padding: 2px 8px; border-radius: 6px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #d9d3c6; color: var(--zero);
+    white-space: nowrap;
+    transition: background 0.25s, border-color 0.25s;
+  }
+  .chip b { font-weight: 800; }
+  .chip.on { background: var(--one-soft); border-color: var(--one); color: #9a4a06; }
+
+  /* ---------------------------------------------------------------------
+     4. Panneau latéral
+     --------------------------------------------------------------------- */
+  .tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 4px; border-radius: 12px; background: #ece7dc; }
+  .tabs button {
+    appearance: none; border: 0; background: transparent; cursor: pointer;
+    padding: 9px 6px; border-radius: 9px;
+    font: 700 12.5px var(--sans); line-height: 1.2; color: var(--muted);
+  }
+  .tabs button small { display: block; font-weight: 500; font-size: 11px; opacity: 0.8; margin-top: 1px; }
+  .tabs button[aria-selected="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+
+  .lead { margin: 2px 2px 0; font-size: 13.5px; line-height: 1.5; color: #3e4955; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .card h2 {
+    margin: 0 0 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+  }
+  .hint { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 11.5px; color: #9aa3ad; }
+
+  .io-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; }
+  .io {
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+    padding: 10px 6px; border-radius: 12px;
+    border: 1px solid var(--line); background: #fcfbf8;
+    font: inherit; color: inherit;
+  }
+  button.io { cursor: pointer; transition: transform 0.1s, background 0.2s, border-color 0.2s; }
+  button.io:hover { border-color: #d4ccbc; }
+  button.io:active { transform: scale(0.97); }
+  .io .nm { font-weight: 800; font-size: 18px; text-align: center; line-height: 1.1; }
+  .io .nm small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+  .io .bit { font: 700 26px var(--mono); line-height: 1; color: var(--zero); }
+  .io .track { width: 44px; height: 24px; border-radius: 999px; background: #d5d9de; position: relative; transition: background 0.2s; }
+  .io .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: left 0.2s; }
+  .io.in.on { border-color: var(--one); background: #fff8f0; }
+  .io.in.on .track { background: var(--one); }
+  .io.in.on .knob { left: 23px; }
+  .io.in.on .bit { color: var(--one); }
+  .io.out .led { width: 22px; height: 22px; border-radius: 50%; background: #d6e1d9; box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.12); transition: 0.25s; }
+  .io.out.on { border-color: var(--green); background: #f1fbf5; }
+  .io.out.on .led { background: var(--green); box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.18), 0 0 14px rgba(34, 197, 94, 0.7); }
+  .io.out.on .bit { color: var(--green); }
+
+  .status { text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #e5f5ea; color: #15803d; }
+  .status.busy { background: #fff0e0; color: #c2410c; }
+  .status.busy::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; animation: blink 0.9s infinite; }
+  @keyframes blink { 50% { opacity: 0.2; } }
+
+  .reading { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f7f5f0; font-size: 13.5px; line-height: 1.55; }
+  .reading .calc { font-family: var(--mono); font-size: 14px; }
+  .reading .calc b { font-size: 15px; }
+  .reading .binline { margin-top: 6px; display: flex; align-items: flex-start; gap: 8px; }
+  .bn { display: inline-flex; gap: 3px; vertical-align: top; margin: 0 2px; }
+  .bn .d { display: inline-flex; flex-direction: column; align-items: center; min-width: 26px; }
+  .bn .d b { font: 800 17px var(--mono); padding: 0 6px; border-radius: 6px; background: #eceff2; }
+  .bn .d b.on { background: var(--green); color: #fff; }
+  .bn .d i { font-style: normal; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+  .reading .shown { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+  .reading .shown.ok { color: #15803d; }
+
+  .eq { padding: 7px 0; border-bottom: 1px dashed var(--line); font-family: var(--mono); font-size: 13.5px; }
+  .eq:last-of-type { border-bottom: 0; }
+  .eq .lhs { font-weight: 800; }
+  .eq .sub { color: var(--muted); margin-top: 2px; }
+  .eq .v1 { color: var(--one); font-weight: 800; }
+  .eq .v0 { color: var(--zero); font-weight: 700; }
+  .eq .res { display: inline-block; min-width: 20px; text-align: center; border-radius: 5px; padding: 0 5px; background: #eceff2; color: var(--zero); font-weight: 800; }
+  .eq .res.on { background: var(--green); color: #fff; }
+  .symlegend { margin: 10px 0 0; font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .symlegend b { font: 800 13px var(--mono); color: var(--ink); margin-right: 3px; }
+
+  table.tt { width: 100%; border-collapse: separate; border-spacing: 0; font: 14px var(--mono); text-align: center; }
+  .tt th { font: 800 13px var(--sans); padding: 7px 4px; background: #f2efe8; }
+  .tt th:first-child { border-top-left-radius: 8px; }
+  .tt th:last-child { border-top-right-radius: 8px; }
+  .tt th.o { background: #e2ddd2; }
+  .tt td { padding: 5px 4px; border-top: 1px solid #f0ece4; cursor: pointer; transition: background 0.2s; }
+  .tt .sep { border-left: 2px solid var(--ink); }
+  .tt tbody tr:hover td { background: #faf5ec; }
+  .tt tr.current td { background: #fff0e0; font-weight: 800; }
+  .tt tr.current td.i.one { color: var(--one); }
+  .tt tr.current td.o.one { background: var(--green); color: #fff; }
+  .tt-foot { display: flex; gap: 8px; margin-top: 10px; }
+
+  .btn {
+    flex: 1;
+    appearance: none; cursor: pointer;
+    padding: 9px 12px; border-radius: 10px;
+    border: 1px solid var(--ink); background: var(--ink); color: #fff;
+    font: 700 13px var(--sans);
+  }
+  .btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
+  .btn[aria-pressed="true"] { background: var(--one); border-color: var(--one); }
+
+  .setting { display: flex; align-items: center; gap: 10px; font-size: 13px; margin: 6px 0; }
+  .setting input[type="range"] { flex: 1; accent-color: var(--one); }
+  .setting output { font: 700 12.5px var(--mono); min-width: 38px; text-align: right; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 8px 0; cursor: pointer; }
+  .check input { accent-color: var(--one); width: 16px; height: 16px; }
+  .check.disabled { opacity: 0.45; }
+
+  .legend { display: grid; gap: 7px; font-size: 12.5px; color: #4a5562; }
+  .legend .sw { display: inline-block; width: 26px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
+  .legend .sw.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--zero); margin: 0 16px 0 8px; }
+  .legend .sw.led { width: 12px; height: 12px; border-radius: 50%; background: var(--green); margin: 0 14px 0 7px; box-shadow: 0 0 8px rgba(34, 197, 94, 0.7); }
+  .kbd-list { font-size: 12px; color: var(--muted); line-height: 1.8; }
+  [hidden] { display: none !important; }
+
+  .kbd-list kbd { font: 600 11px var(--mono); padding: 1px 5px; border-radius: 4px; background: #f1eee7; border: 1px solid #ddd6c8; color: var(--ink); }
+</style>
+
+<!-- Three.js (dernière version au moment de l'écriture : r187) via import map -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+
+<body>
+<div id="app">
+  <!-- ======================= En-tête ======================= -->
+  <header>
+    <div class="logo"><b>A<span>/</span>B</b></div>
+    <div>
+      <h1>Le multiplexeur en 3D</h1>
+      <p>Architecture des ordinateurs · choisir une valeur parmi deux</p>
+    </div>
+    <div class="spacer"></div>
+    <div class="legend-mini">
+      <span><i style="background:var(--one)"></i>fil à 1</span>
+      <span><i style="background:var(--zero)"></i>fil à 0</span>
+      <span><i style="background:var(--green)"></i>sortie à 1</span>
+    </div>
+  </header>
+
+  <!-- ======================= Vue 3D ======================= -->
+  <main id="viewport">
+    <div id="loading">Chargement de la scène 3D…</div>
+    <div id="toolbar">
+      <button class="tbtn" id="btnOverview" title="Voir les deux circuits (touche O)">Vue d'ensemble</button>
+      <button class="tbtn" id="btnRecenter" title="Recentrer sur le circuit actif (touche R)">Recentrer</button>
+    </div>
+    <div id="hint">
+      <span class="desktop">Glisser : tourner · Molette : zoomer · Clic droit : déplacer · Clic sur un interrupteur : basculer · <span id="hintKeys"></span></span>
+      <span class="touch">1 doigt : tourner · 2 doigts : zoomer · Touche un interrupteur</span>
+    </div>
+    <div id="tooltip"></div>
+  </main>
+
+  <!-- ======================= Panneau ======================= -->
+  <aside id="panel">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-circuit="mux" aria-selected="true">Multiplexeur<small>choisir A ou B</small></button>
+      <button role="tab" data-circuit="alu" aria-selected="false">ET ou OU au choix<small>circuit avec sélecteur</small></button>
+    </div>
+    <p class="lead" id="lead"></p>
+
+    <section class="card">
+      <h2>Entrées <span class="hint">clic ou touches du clavier</span></h2>
+      <div class="io-grid" id="inputs"></div>
+    </section>
+
+    <section class="card">
+      <h2>Sortie <span class="status">stable</span></h2>
+      <div class="io-grid" id="outputs"></div>
+      <div class="reading" id="reading"></div>
+    </section>
+
+    <section class="card">
+      <h2>Équations</h2>
+      <div id="equations"></div>
+      <p class="symlegend"><span><b>·</b> AND (ET)</span><span><b>+</b> OR (OU)</span><span><b>NON</b> NOT (inverse)</span></p>
+    </section>
+
+    <section class="card">
+      <h2>Table de vérité <span class="hint">clic sur une ligne</span></h2>
+      <table class="tt" id="truth"></table>
+      <div class="tt-foot">
+        <button class="btn js-auto" data-label="▶ Parcourir la table" aria-pressed="false">▶ Parcourir la table</button>
+        <button class="btn ghost js-reset">Tout à 0</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Réglages</h2>
+      <label class="setting">Vitesse
+        <input type="range" id="speed" min="0.25" max="4" step="0.25" value="1" />
+        <output id="speedOut">×1</output>
+      </label>
+      <label class="check" id="chkInterWrap"><input type="checkbox" id="chkInter" checked /> Valeurs des fils intermédiaires</label>
+      <label class="check" id="chkBlocksWrap"><input type="checkbox" id="chkBlocks" checked /> Encadrer les deux filtres</label>
+    </section>
+
+    <section class="card legend">
+      <div><span class="sw" style="background:var(--one)"></span>fil à 1 (le signal passe)</div>
+      <div><span class="sw" style="background:var(--zero)"></span>fil à 0</div>
+      <div><span class="sw led"></span>sortie à 1</div>
+      <div><span class="sw dot"></span>point = fils reliés</div>
+      <div><span class="sw" style="background:linear-gradient(90deg,var(--zero) 30%,transparent 30%,transparent 70%,var(--zero) 70%)"></span>petit pont = fils qui se croisent <b>sans</b> être reliés</div>
+      <div class="kbd-list">
+        <span id="keysInputs"></span>
+        <kbd>1</kbd> <kbd>2</kbd> changer de circuit ·
+        <kbd>O</kbd> vue d'ensemble · <kbd>R</kbd> recentrer ·
+        <kbd>Espace</kbd> parcourir la table
+      </div>
+    </section>
+  </aside>
+</div>
+
+<!-- Message de secours si Three.js ne se charge pas (hors ligne, CDN bloqué…) -->
+<script>
+  window.addEventListener('error', function (e) {
+    if (window.__muxReady) return;
+    var box = document.getElementById('loading');
+    if (box) box.innerHTML = 'Erreur au chargement de la scène :<br><code>' + (e.message || e) + '</code>';
+  });
+  setTimeout(function () {
+    if (window.__muxReady) return;
+    var box = document.getElementById('loading');
+    if (box) box.innerHTML = 'Impossible de charger Three.js depuis le CDN.<br>Vérifie la connexion internet, puis recharge la page.';
+  }, 15000);
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ===========================================================================
+ * 0. PARAMÈTRES GÉNÉRAUX
+ * ======================================================================== */
+const WIRE_Y = 0.25;        // hauteur des fils au-dessus des plaques
+const WIRE_R = 0.065;       // rayon des fils
+const HOP_H = 0.42;         // hauteur des « ponts » (croisements sans contact)
+const SIGNAL_SPEED = 6.5;   // vitesse du signal dans les fils (unités / seconde simulée)
+const GATE_DELAY = 0.3;     // délai de propagation d'une porte (secondes simulées)
+const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+
+const PALETTE = {
+  paper: '#f6f3ec',
+  wire0: '#3b4350',   // fil à 0 : gris foncé (« fil noir »)
+  wire1: '#ff8a1f',   // fil à 1 : orange
+  ledOff: '#cad8cd',
+  ledOn: '#22c55e',
+  gate: { XOR: '#d8cff5', AND: '#c8dbf6', OR: '#c6eadf', NOT: '#f6e3b4' }
+};
+const COL = {
+  wire0: new THREE.Color(PALETTE.wire0),
+  wire1: new THREE.Color(PALETTE.wire1),
+  ledOff: new THREE.Color(PALETTE.ledOff),
+  ledOn: new THREE.Color(PALETTE.ledOn),
+  rockerOff: new THREE.Color('#5a6372'),
+  rockerOn: new THREE.Color(PALETTE.wire1)
+};
+
+const V3 = THREE.Vector3;
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const fmtName = (n) => n;
+
+/* ===========================================================================
+ * 1. MOTEUR DE RENDU, SCÈNE, CAMÉRA, LUMIÈRES
+ * ======================================================================== */
+const viewport = document.getElementById('viewport');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;      // ombres douces via shadow.radius
+renderer.toneMapping = THREE.NeutralToneMapping;   // couleurs fidèles, sans saturation excessive
+renderer.toneMappingExposure = 1.0;
+viewport.appendChild(renderer.domElement);
+const MAX_ANISO = renderer.capabilities.getMaxAnisotropy();
+
+// Calque HTML pour les étiquettes (toujours nettes, quelle que soit la distance)
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.domElement.id = 'labels';
+viewport.appendChild(labelRenderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PALETTE.paper);
+scene.fog = new THREE.Fog(PALETTE.paper, 90, 220);
+
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+camera.position.set(0, 55, 60);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI / 2 - 0.1;   // on ne passe pas sous la table
+controls.minDistance = 4;
+controls.maxDistance = 95;
+
+// Éclairage d'ambiance par image (reflets doux sur les matériaux)
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.45;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xe6dece, 0.9));
+
+const sun = new THREE.DirectionalLight(0xfff5e8, 2.1);
+sun.position.set(-12, 30, 26);
+sun.target.position.set(5, 0, 10);         // centre des deux plaques
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 30, bottom: -30, near: 1, far: 100 });
+sun.shadow.radius = 5;
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+
+/* ===========================================================================
+ * 2. TEXTURES DESSINÉES (papier quadrillé, halos, étiquettes)
+ * ======================================================================== */
+function canvasTexture(canvas, srgb = true) {
+  const tex = new THREE.CanvasTexture(canvas);
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = MAX_ANISO;
+  return tex;
+}
+
+// Papier « petits carreaux » pour le sol
+function makePaperTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = PALETTE.paper;
+  g.fillRect(0, 0, 512, 512);
+  g.strokeStyle = '#d3e0f0';
+  g.lineWidth = 3;
+  for (let i = 0; i < 4; i++) {
+    const p = i * 128 + 1.5;
+    g.beginPath(); g.moveTo(p, 0); g.lineTo(p, 512); g.stroke();
+    g.beginPath(); g.moveTo(0, p); g.lineTo(512, p); g.stroke();
+  }
+  const tex = canvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+// Halo radial blanc (teinté par le matériau) pour les LED et les impulsions
+function makeGlowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  return canvasTexture(c);
+}
+const GLOW_TEX = makeGlowTexture();
+
+// Inscription sur le dessus d'une porte : nom + expression calculée
+function makeGateLabelTexture(type, expr) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 360;
+  const g = c.getContext('2d');
+  g.textAlign = 'center';
+  g.fillStyle = '#1f2933';
+  g.font = `800 150px ${SANS}`;
+  g.fillText(type, 256, 175);
+  let size = 62;
+  g.font = `600 ${size}px ${SANS}`;
+  while (g.measureText(expr).width > 420 && size > 24) {
+    size -= 2;
+    g.font = `600 ${size}px ${SANS}`;
+  }
+  g.fillStyle = '#4b5663';
+  g.fillText(expr, 256, 275);
+  return canvasTexture(c);
+}
+
+// Inscriptions sur le dessus des interrupteurs : « 0 » à gauche, « 1 » à droite
+function makeSwitchTopTexture() {
+  const c = document.createElement('canvas');
+  c.width = 300; c.height = 210;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ecebe6';
+  g.fillRect(0, 0, 300, 210);
+  g.fillStyle = '#8b929c';
+  g.font = `800 46px ${SANS}`;
+  g.textAlign = 'center';
+  g.fillText('0', 42, 190);
+  g.fillText('1', 258, 190);
+  return canvasTexture(c);
+}
+
+// Plaque imprimée d'un circuit : titre, trous de breadboard, cadres des demi-additionneurs
+function roundRectPath(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+function makeBoardTexture(b, withOutlines) {
+  const ppu = 80;                      // pixels par unité de scène
+  const inset = 0.16;
+  const W = b.maxX - b.minX - 2 * inset;
+  const D = b.maxZ - b.minZ - 2 * inset;
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * ppu);
+  c.height = Math.round(D * ppu);
+  const g = c.getContext('2d');
+  const X = (x) => (x - b.minX - inset) * ppu;   // x scène -> x image
+  const Z = (z) => (z - b.minZ - inset) * ppu;   // z scène -> y image
+
+  g.fillStyle = '#fbfaf6';
+  g.fillRect(0, 0, c.width, c.height);
+
+  // Trous de « breadboard » très discrets
+  g.fillStyle = '#e8e3d8';
+  for (let x = Math.ceil(b.minX * 2) / 2 + 0.5; x < b.maxX - 0.3; x += 0.5) {
+    for (let z = Math.ceil(b.minZ * 2) / 2 + 0.5; z < b.maxZ - 0.3; z += 0.5) {
+      g.beginPath(); g.arc(X(x), Z(z), 2.4, 0, Math.PI * 2); g.fill();
+    }
+  }
+  // Filet intérieur
+  g.strokeStyle = '#e6dfd0';
+  g.lineWidth = 3;
+  roundRectPath(g, 0.12 * ppu, 0.12 * ppu, c.width - 0.24 * ppu, c.height - 0.24 * ppu, 0.3 * ppu);
+  g.stroke();
+
+  // Titre + sous-titre
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = '#1f2933';
+  g.font = `800 ${0.48 * ppu}px ${SANS}`;
+  g.fillText(b.title, X(b.minX + 0.55), Z(b.titleZ));
+  const tw = g.measureText(b.title).width;
+  g.fillStyle = '#8a8f98';
+  g.font = `500 ${0.28 * ppu}px ${SANS}`;
+  g.fillText(b.subtitle, X(b.minX + 0.55) + tw + 0.3 * ppu, Z(b.titleZ));
+
+  // Petites inscriptions (poids des colonnes…)
+  if (b.texts) {
+    g.fillStyle = '#8a8f98';
+    g.font = `700 ${0.3 * ppu}px ${SANS}`;
+    g.textAlign = 'center';
+    for (const t of b.texts) g.fillText(t.text, X(t.x), Z(t.z));
+    g.textAlign = 'left';
+  }
+
+  // Cadres pointillés des demi-additionneurs (additionneur complet)
+  if (withOutlines && b.outlines) {
+    for (const o of b.outlines) {
+      g.setLineDash([0.22 * ppu, 0.13 * ppu]);
+      g.strokeStyle = '#9b8ed0';
+      g.lineWidth = 0.05 * ppu;
+      roundRectPath(g, X(o.x0), Z(o.z0), (o.x1 - o.x0) * ppu, (o.z1 - o.z0) * ppu, 0.35 * ppu);
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = '#7b6db8';
+      g.font = `italic 700 ${0.27 * ppu}px ${SANS}`;
+      g.textAlign = 'right';
+      g.fillText(o.label, X(o.x1 - 0.2), Z(o.z1 - 0.12));
+      g.textAlign = 'left';
+    }
+  }
+  return canvasTexture(c);
+}
+
+/* ===========================================================================
+ * 3. SOL ET MATÉRIAUX PARTAGÉS
+ * ======================================================================== */
+const paperTex = makePaperTexture();
+paperTex.repeat.set(120, 120);
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(240, 240),
+  new THREE.MeshStandardMaterial({ map: paperTex, roughness: 1 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.3;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const MAT = {
+  board: new THREE.MeshStandardMaterial({ color: '#f1eee6', roughness: 0.85 }),
+  socket: new THREE.MeshStandardMaterial({ color: '#b9bfc7', metalness: 0.75, roughness: 0.32 }),
+  ledBase: new THREE.MeshStandardMaterial({ color: '#2e343c', roughness: 0.5 }),
+  switchTop: new THREE.MeshStandardMaterial({ map: makeSwitchTopTexture(), roughness: 0.55 }),
+  junc0: new THREE.MeshStandardMaterial({ color: PALETTE.wire0, roughness: 0.4 }),
+  junc1: new THREE.MeshStandardMaterial({ color: PALETTE.wire1, emissive: PALETTE.wire1, emissiveIntensity: 0.5, roughness: 0.4 }),
+  packet0: new THREE.MeshStandardMaterial({ color: '#262b33', roughness: 0.3 }),
+  packet1: new THREE.MeshStandardMaterial({ color: '#ffd29a', emissive: '#ff9a2e', emissiveIntensity: 2.2, roughness: 0.3 })
+};
+
+const GEO = {
+  switchBase: new RoundedBoxGeometry(1.5, 0.35, 1.1, 4, 0.1),
+  switchTop: new THREE.PlaneGeometry(1.3, 0.91),
+  rocker: new RoundedBoxGeometry(0.56, 0.24, 0.7, 3, 0.08),
+  smallLed: new THREE.SphereGeometry(0.075, 16, 12),
+  terminal: new THREE.CylinderGeometry(0.1, 0.1, 0.18, 20),
+  socket: new THREE.CylinderGeometry(0.09, 0.09, 1, 18),   // longueur 1, mise à l'échelle
+  junction: new THREE.SphereGeometry(0.125, 20, 14),
+  packet: new THREE.SphereGeometry(0.115, 20, 14),
+  ledBase: new THREE.CylinderGeometry(0.55, 0.62, 0.3, 40),
+  ledDome: new THREE.SphereGeometry(0.42, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2),
+  halo: new THREE.PlaneGeometry(3.2, 3.2),
+  block: new RoundedBoxGeometry(2.6, 0.75, 2.2, 4, 0.14),
+  blockLabel: new THREE.PlaneGeometry(2.4, 2.0),
+  constPost: new THREE.CylinderGeometry(0.3, 0.34, 0.4, 28)
+};
+
+/* ===========================================================================
+ * 4. SIMULATION ÉVÉNEMENTIELLE (avec délais de propagation)
+ *    Le temps « simulé » avance plus ou moins vite selon le curseur Vitesse.
+ * ======================================================================== */
+const sim = {
+  time: 0,      // horloge simulée
+  now: 0,       // instant de l'événement en cours de traitement
+  rate: 1,      // facteur de vitesse
+  queue: [],    // événements triés par date
+  schedule(delay, fn, tag) {
+    const ev = { t: this.now + delay, fn, tag };
+    let i = this.queue.length;
+    while (i > 0 && this.queue[i - 1].t > ev.t) i--;
+    this.queue.splice(i, 0, ev);
+  },
+  advance(dt) {
+    this.time += dt * this.rate;
+    while (this.queue.length && this.queue[0].t <= this.time) {
+      const ev = this.queue.shift();
+      this.now = ev.t;
+      ev.fn();
+    }
+    this.now = this.time;
+  },
+  pending(tag) { return this.queue.some((e) => e.tag === tag); }
+};
+
+/* ===========================================================================
+ * 5. FILS : chemin à coins arrondis + matériau animé (front de signal)
+ * ======================================================================== */
+
+// Convertit une polyligne en courbe avec coins arrondis (aspect « câblage propre »)
+function roundedPath(pts, radius = 0.3) {
+  const path = new THREE.CurvePath();
+  let cursor = pts[0].clone();
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], p = pts[i], b = pts[i + 1];
+    const dIn = new V3().subVectors(p, a), dOut = new V3().subVectors(b, p);
+    const lIn = dIn.length(), lOut = dOut.length();
+    dIn.normalize(); dOut.normalize();
+    if (dIn.dot(dOut) > 0.9999) continue;               // pas de coin
+    const r = Math.min(radius, lIn / 2, lOut / 2);
+    const p1 = p.clone().addScaledVector(dIn, -r);
+    const p2 = p.clone().addScaledVector(dOut, r);
+    if (cursor.distanceToSquared(p1) > 1e-8) path.add(new THREE.LineCurve3(cursor.clone(), p1));
+    path.add(new THREE.QuadraticBezierCurve3(p1, p.clone(), p2));
+    cursor = p2;
+  }
+  path.add(new THREE.LineCurve3(cursor.clone(), pts[pts.length - 1].clone()));
+  return path;
+}
+
+// Petit pont pour passer au-dessus d'un autre fil (croisement SANS connexion)
+const hopX = (xc, z) => [[xc - 0.3, z], [xc, z, WIRE_Y + HOP_H], [xc + 0.3, z]];          // fil horizontal (vers +x)
+const hopZ = (x, zc, dir) => [[x, zc - dir * 0.3], [x, zc, WIRE_Y + HOP_H], [x, zc + dir * 0.3]]; // fil vertical
+
+// Matériau des fils : la couleur dépend de la position du front de signal.
+// Derrière le front : nouvelle valeur ; devant : ancienne valeur.
+function makeWireMaterial() {
+  const uniforms = {
+    uFront: { value: 0 },   // distance parcourue par le front le long de CE fil
+    uFrom: { value: 0 },    // ancienne valeur (0/1)
+    uTo: { value: 0 },      // nouvelle valeur (0/1)
+    uGlow: { value: 0 }     // 1 pendant qu'un front parcourt le fil
+  };
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.05 });
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms, { uC0: { value: COL.wire0 }, uC1: { value: COL.wire1 } });
+    shader.vertexShader = 'attribute float aLen;\nvarying float vLen;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLen = aLen;');
+    shader.fragmentShader =
+      'uniform float uFront, uFrom, uTo, uGlow;\nuniform vec3 uC0, uC1;\nvarying float vLen;\n' +
+      shader.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float behind = 1.0 - step(uFront, vLen);          // 1 si le front est déjà passé ici
+          float sig = mix(uFrom, uTo, behind);              // valeur logique locale
+          diffuseColor.rgb = mix(uC0, uC1, sig);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float d = vLen - uFront;
+          float pulse = uGlow * uTo * exp(-d * d * 7.0);   // éclat juste derrière le front
+          totalEmissiveRadiance += uC1 * sig * 0.38 + vec3(1.0, 0.72, 0.35) * pulse * 1.6;`);
+  };
+  mat.customProgramCacheKey = () => 'adder-wire-v1';   // un seul programme partagé par tous les fils
+  mat.userData.uniforms = uniforms;
+  return mat;
+}
+
+class Wire {
+  constructor(net, pts, offset, sink) {
+    this.net = net;
+    this.path = roundedPath(pts);
+    this.length = this.path.getLength();
+    this.offset = offset;   // distance entre la source du signal et le début de ce tronçon
+    this.sink = sink;       // fonction appelée quand le signal arrive au bout (ou null)
+
+    const segs = Math.max(24, Math.ceil(this.length * 14));
+    const geo = new THREE.TubeGeometry(this.path, segs, WIRE_R, 12, false);
+    // Attribut « aLen » : distance le long du fil (uv.x va de 0 à 1 en abscisse curviligne)
+    const uv = geo.attributes.uv;
+    const aLen = new Float32Array(uv.count);
+    for (let i = 0; i < uv.count; i++) aLen[i] = uv.getX(i) * this.length;
+    geo.setAttribute('aLen', new THREE.BufferAttribute(aLen, 1));
+
+    this.mat = makeWireMaterial();
+    this.mesh = new THREE.Mesh(geo, this.mat);
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.userData.pick = { kind: 'wire', target: net };
+
+    // « Paquet » lumineux qui voyage avec le front
+    this.packet = new THREE.Mesh(GEO.packet, MAT.packet1);
+    this.packet.visible = false;
+    this.packetGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: GLOW_TEX, color: PALETTE.wire1, transparent: true, opacity: 0.85, depthWrite: false
+    }));
+    this.packetGlow.scale.setScalar(0.95);
+    this.packet.add(this.packetGlow);
+  }
+  update(front) {
+    const net = this.net;
+    const local = front - this.offset;
+    const u = this.mat.userData.uniforms;
+    u.uFront.value = local;
+    u.uFrom.value = net.from;
+    u.uTo.value = net.to;
+    const moving = net.animating && local >= 0 && local <= this.length;
+    u.uGlow.value = moving ? 1 : 0;
+    this.packet.visible = moving;
+    if (moving) {
+      this.path.getPointAt(clamp01(local / this.length), this.packet.position);
+      this.packet.material = net.to ? MAT.packet1 : MAT.packet0;
+      this.packetGlow.visible = !!net.to;
+    }
+  }
+}
+
+// Point de connexion (embranchement) sur un fil
+class Junction {
+  constructor(net, pos, dist) {
+    this.net = net; this.dist = dist;
+    this.mesh = new THREE.Mesh(GEO.junction, MAT.junc0);
+    this.mesh.position.copy(pos);
+    this.mesh.castShadow = true;
+  }
+  update(front) {
+    const v = front >= this.dist ? this.net.to : this.net.from;
+    this.mesh.material = v ? MAT.junc1 : MAT.junc0;
+  }
+}
+
+// Un « net » = un signal logique (une source qui alimente un arbre de fils)
+class Net {
+  constructor(circuit, label) {
+    this.circuit = circuit;
+    this.label = label;
+    this.from = 0; this.to = 0;   // transition en cours : from -> to
+    this.t0 = -1e9;               // instant (simulé) du changement à la source
+    this.wires = []; this.junctions = [];
+    this.maxDist = 0;
+    this.listeners = [];
+  }
+  get value() { return this.to; }
+  get animating() { return this.from !== this.to; }
+  front() { return (sim.time - this.t0) * SIGNAL_SPEED; }
+  // La source impose une nouvelle valeur : le front part de la source
+  drive(v) {
+    if (v === this.to) return;
+    this.from = this.to;          // si un front était en cours, on le termine d'un coup
+    this.to = v;
+    this.t0 = sim.now;
+    for (const w of this.wires) {
+      if (!w.sink) continue;
+      const delay = (w.offset + w.length) / SIGNAL_SPEED;
+      sim.schedule(delay, () => w.sink(v), this.circuit);
+    }
+    this.listeners.forEach((fn) => fn(v));
+  }
+  update() {
+    const f = this.front();
+    if (this.animating && f > this.maxDist + 0.05) this.from = this.to;   // front arrivé partout
+    for (const w of this.wires) w.update(f);
+    for (const j of this.junctions) j.update(f);
+  }
+}
+
+/* ===========================================================================
+ * 6. PORTES LOGIQUES (symboles normalisés extrudés en 3D)
+ * ======================================================================== */
+const GATE_H = 0.9;   // demi-largeur (en z) d'une porte
+const gateGeoCache = {};
+
+function extrudeShape(shape) {
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.5, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.05, bevelSegments: 4, curveSegments: 40
+  });
+  geo.rotateX(-Math.PI / 2);   // la forme est posée à plat, l'extrusion va vers le haut
+  geo.translate(0, 0.07, 0);
+  return geo;
+}
+
+function gateGeometries(type) {
+  if (gateGeoCache[type]) return gateGeoCache[type];
+  const h = GATE_H;
+  const s = new THREE.Shape();
+  let band = null;
+  if (type === 'NOT') {
+    // Triangle + petit rond (l'inversion)
+    s.moveTo(-1.1, -h);
+    s.lineTo(0.78, 0);
+    s.lineTo(-1.1, h);
+    band = new THREE.Shape();
+    band.absarc(0.93, 0, 0.15, 0, Math.PI * 2, false);
+  } else if (type === 'AND') {
+    // Forme en « D »
+    s.moveTo(-1.1, -h);
+    s.lineTo(0.2, -h);
+    s.absarc(0.2, 0, h, -Math.PI / 2, Math.PI / 2, false);
+    s.lineTo(-1.1, h);
+  } else {
+    // Forme en « bouclier » (OR) ; le XOR a en plus un arc à l'arrière
+    const back = type === 'XOR' ? -0.92 : -1.1;
+    s.moveTo(back, h);
+    s.lineTo(back + 0.45, h);
+    s.quadraticCurveTo(0.65, h, 1.1, 0);
+    s.quadraticCurveTo(0.65, -h, back + 0.45, -h);
+    s.lineTo(back, -h);
+    s.quadraticCurveTo(back + 0.42, 0, back, h);
+    if (type === 'XOR') {
+      const a = -1.22, t = 0.13;
+      band = new THREE.Shape();
+      band.moveTo(a, h);
+      band.quadraticCurveTo(a + 0.42, 0, a, -h);
+      band.lineTo(a + t, -h);
+      band.quadraticCurveTo(a + t + 0.42, 0, a + t, h);
+    }
+  }
+  gateGeoCache[type] = { body: extrudeShape(s), band: band ? extrudeShape(band) : null };
+  return gateGeoCache[type];
+}
+
+const GATE_INFO = {
+  XOR: { fr: 'XOR — OU exclusif', rule: 'Sortie à 1 si les deux entrées sont <b>différentes</b>.' },
+  AND: { fr: 'AND — ET', rule: 'Sortie à 1 seulement si les <b>deux</b> entrées valent 1.' },
+  OR: { fr: 'OR — OU', rule: 'Sortie à 1 si <b>au moins une</b> entrée vaut 1.' },
+  NOT: { fr: 'NOT — NON', rule: 'Sortie à 1 si l\'entrée vaut <b>0</b> : elle <b>inverse</b> le signal.' }
+};
+
+class Gate {
+  constructor(circuit, type, x, z, opts) {
+    this.circuit = circuit; this.type = type; this.x = x; this.z = z; this.opts = opts;
+    this.inputs = type === 'NOT' ? [0] : [0, 0];
+    this.output = 0;
+    this.outNet = null;
+    this.flash = 0;
+
+    const g = (this.group = new THREE.Group());
+    g.position.set(x, 0, z);
+    circuit.group.add(g);
+
+    this.mat = new THREE.MeshPhysicalMaterial({
+      color: PALETTE.gate[type], roughness: 0.38, clearcoat: 0.55, clearcoatRoughness: 0.28,
+      emissive: '#ffffff', emissiveIntensity: 0
+    });
+    const geos = gateGeometries(type);
+    const meshes = [new THREE.Mesh(geos.body, this.mat)];
+    if (geos.band) meshes.push(new THREE.Mesh(geos.band, this.mat));
+
+    // Douilles métalliques (entrées à gauche, sortie à droite)
+    const backX = { AND: -1.0, OR: -0.85, XOR: -0.7, NOT: -1.0 }[type];
+    const addSocket = (x0, x1, zz) => {
+      const m = new THREE.Mesh(GEO.socket, MAT.socket);
+      m.rotation.z = Math.PI / 2;
+      m.scale.y = x1 - x0;
+      m.position.set((x0 + x1) / 2, WIRE_Y, zz);
+      m.castShadow = true;
+      g.add(m);
+    };
+    if (type === 'NOT') {
+      addSocket(-1.62, backX, 0);
+      addSocket(1.0, 1.62, 0);
+    } else {
+      addSocket(-1.62, backX, -0.45);
+      addSocket(-1.62, backX, 0.45);
+      addSocket(0.9, 1.62, 0);
+    }
+
+    // Inscription sur le dessus
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.7, 1.2),
+      new THREE.MeshBasicMaterial({ map: makeGateLabelTexture(type, opts.expr), transparent: true, depthWrite: false })
+    );
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(type === 'NOT' ? -0.45 : -0.05, 0.645, 0);
+    if (type === 'NOT') label.scale.setScalar(0.8);
+    this.label = label;
+    meshes.push(label);
+
+    meshes.forEach((m, i) => {
+      if (i < meshes.length - 1) { m.castShadow = true; m.receiveShadow = true; }
+      m.userData.pick = { kind: 'gate', target: this };
+      g.add(m);
+      pickables.push(m);
+    });
+
+    // Étiquette HTML de la valeur intermédiaire (optionnelle)
+    if (opts.chip) {
+      const el = document.createElement('div');
+      el.className = 'chip';
+      el.innerHTML = `${opts.chip} = <b>0</b>`;
+      this.chip = new CSS2DObject(el);
+      this.chip.position.set(1.75, 0.85, -0.32);
+      this.chip.center.set(0, 1);                 // au-dessus du fil de sortie, sans masquer la porte
+      g.add(this.chip);
+      circuit.chips.push(this.chip);
+    }
+
+    // Porte AND utilisée comme « filtre » : l'entrée de contrôle (opts.filter) ouvre ou ferme le passage
+    if (opts.filter !== undefined) {
+      const el = document.createElement('div');
+      el.className = 'chip';
+      el.textContent = 'fermé';
+      this.filterChip = new CSS2DObject(el);
+      this.filterChip.position.set(1.7, 0.85, 0.3);
+      this.filterChip.center.set(0, 0);            // sous le fil de sortie
+      g.add(this.filterChip);
+      circuit.extraTags.push(this.filterChip);
+    }
+  }
+  pin(i) { return [this.x - 1.45, this.z + (this.type === 'NOT' ? 0 : i ? 0.45 : -0.45)]; }   // extrémité d'une entrée
+  get out() { return [this.x + 1.45, this.z]; }                       // extrémité de la sortie
+  sink(i) { return (v) => this.receive(i, v); }
+  compute() {
+    if (this.type === 'NOT') return 1 - this.inputs[0];
+    const [a, b] = this.inputs;
+    return this.type === 'XOR' ? a ^ b : this.type === 'AND' ? a & b : a | b;
+  }
+  // Un signal arrive sur une entrée : la sortie change après le délai de la porte
+  receive(i, v) {
+    this.inputs[i] = v;
+    this.flash = 1;
+    this.updateFilter();
+    const out = this.compute();
+    sim.schedule(GATE_DELAY, () => {
+      this.output = out;
+      this.outNet.drive(out);
+    }, this.circuit);
+  }
+  updateFilter() {
+    if (!this.filterChip) return;
+    const open = this.inputs[this.opts.filter];
+    this.filterChip.element.textContent = open ? 'ouvert' : 'fermé';
+    this.filterChip.element.classList.toggle('on', !!open);
+  }
+  onOutput(v) {
+    if (!this.chip) return;
+    this.chip.element.classList.toggle('on', !!v);
+    this.chip.element.querySelector('b').textContent = v;
+  }
+  update(dt) {
+    this.flash *= Math.exp(-dt * 3.2);
+    this.mat.emissiveIntensity = this.flash * 0.3;
+  }
+}
+
+/* ===========================================================================
+ * 7. ENTRÉES (interrupteurs à bascule) ET SORTIES (LED)
+ * ======================================================================== */
+const pickables = [];   // objets cliquables / survolables
+
+function makeTag(cls, html) {
+  const el = document.createElement('div');
+  el.className = 'tag ' + cls;
+  el.innerHTML = html;
+  return new CSS2DObject(el);
+}
+
+class InputSwitch {
+  // opts.rotated : interrupteur tourné d'un quart de tour, sa sortie regarde vers l'avant (+z)
+  constructor(circuit, name, x, z, opts = {}) {
+    this.circuit = circuit; this.name = name; this.x = x; this.z = z;
+    this.value = 0;
+    this.net = null;
+    this.hover = false;
+    this.rotated = !!opts.rotated;
+    this.customTag = this.rotated;
+
+    const g = (this.group = new THREE.Group());
+    g.position.set(x, 0, z);
+    if (this.rotated) g.rotation.y = -Math.PI / 2;
+    circuit.group.add(g);
+
+    this.baseMat = new THREE.MeshStandardMaterial({ color: '#ecebe6', roughness: 0.55, emissive: '#ffffff', emissiveIntensity: 0 });
+    const base = new THREE.Mesh(GEO.switchBase, this.baseMat);
+    base.position.y = 0.175;
+    base.castShadow = base.receiveShadow = true;
+
+    const top = new THREE.Mesh(GEO.switchTop, MAT.switchTop);
+    top.rotation.x = -Math.PI / 2;
+    top.position.y = 0.352;
+    top.receiveShadow = true;
+
+    // Bascule (rocker) qui pivote : penchée à droite = 1
+    this.pivot = new THREE.Group();
+    this.pivot.position.y = 0.35;
+    this.pivot.rotation.z = 0.3;
+    this.rockerMat = new THREE.MeshStandardMaterial({ color: COL.rockerOff, roughness: 0.45, emissive: PALETTE.wire1, emissiveIntensity: 0 });
+    const rocker = new THREE.Mesh(GEO.rocker, this.rockerMat);
+    rocker.position.y = 0.07;
+    rocker.castShadow = true;
+    this.pivot.add(rocker);
+
+    // Petit voyant + borne de sortie
+    this.ledMat = new THREE.MeshStandardMaterial({ color: '#9aa1ab', emissive: PALETTE.wire1, emissiveIntensity: 0, roughness: 0.3 });
+    const led = new THREE.Mesh(GEO.smallLed, this.ledMat);
+    led.position.set(0.52, 0.37, -0.34);
+    const term = new THREE.Mesh(GEO.terminal, MAT.socket);
+    term.rotation.z = Math.PI / 2;
+    term.position.set(0.82, WIRE_Y, 0);
+
+    g.add(base, top, this.pivot, led, term);
+    for (const m of [base, top, rocker]) {
+      m.userData.pick = { kind: 'switch', target: this };
+      pickables.push(m);
+    }
+
+    this.tag = makeTag('in', `<span class="nm">${fmtName(name)}</span><span class="bit">0</span>`);
+    this.tag.element.title = 'Cliquer pour basculer';
+    this.tag.element.addEventListener('click', () => { stopAuto(); this.toggle(); });
+    if (this.rotated) {
+      const right = opts.tagSide === 'right';
+      this.tag.position.set(x + (right ? 0.7 : -0.7), 0.3, z);
+      this.tag.center.set(right ? -0.08 : 1.08, 0.5);
+      circuit.group.add(this.tag);
+    } else {
+      this.tag.position.set(-0.95, 0.3, 0);
+      this.tag.center.set(1.08, 0.5);             // ancrée par son bord droit, à gauche de l'interrupteur
+      g.add(this.tag);
+    }
+  }
+  get out() { return this.rotated ? [this.x, this.z + 0.6] : [this.x + 0.6, this.z]; }
+  set(v) {
+    v = v ? 1 : 0;
+    if (v === this.value) return;
+    this.value = v;
+    this.net.drive(v);
+    this.tag.element.classList.toggle('on', !!v);
+    this.tag.element.querySelector('.bit').textContent = v;
+    ui.onCircuitChange(this.circuit);
+  }
+  toggle() { this.set(1 - this.value); }
+  update(dt) {
+    const k = Math.min(1, dt * 14);
+    const target = this.value ? -0.3 : 0.3;
+    this.pivot.rotation.z += (target - this.pivot.rotation.z) * k;
+    this.rockerMat.color.lerp(this.value ? COL.rockerOn : COL.rockerOff, k);
+    this.rockerMat.emissiveIntensity += ((this.value ? 0.35 : 0) - this.rockerMat.emissiveIntensity) * k;
+    this.ledMat.emissiveIntensity = this.value ? 2.4 : 0;
+    this.baseMat.emissiveIntensity = this.hover ? 0.12 : 0;
+  }
+}
+
+class OutputLED {
+  // opts.pinTop : le fil arrive par l'arrière (-z) ; opts.compact : étiquette sans légende
+  constructor(circuit, name, caption, x, z, opts = {}) {
+    this.circuit = circuit; this.name = name; this.caption = caption; this.x = x; this.z = z;
+    this.pinTop = !!opts.pinTop;
+    this.customTag = !!opts.compact;
+    this.value = 0;
+    this.level = 0;   // niveau lumineux (animé)
+
+    const g = (this.group = new THREE.Group());
+    g.position.set(x, 0, z);
+    circuit.group.add(g);
+
+    const base = new THREE.Mesh(GEO.ledBase, MAT.ledBase);
+    base.position.y = 0.15;
+    base.castShadow = base.receiveShadow = true;
+
+    this.domeMat = new THREE.MeshPhysicalMaterial({
+      color: COL.ledOff.clone(), roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.1,
+      emissive: PALETTE.ledOn, emissiveIntensity: 0
+    });
+    const dome = new THREE.Mesh(GEO.ledDome, this.domeMat);
+    dome.position.y = 0.3;
+    dome.castShadow = true;
+
+    // Halo lumineux + reflet vert sur la plaque
+    this.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW_TEX, color: PALETTE.ledOn, transparent: true, opacity: 0, depthWrite: false }));
+    this.glow.position.y = 0.55;
+    this.glow.scale.setScalar(2.6);
+    this.halo = new THREE.Mesh(GEO.halo, new THREE.MeshBasicMaterial({ map: GLOW_TEX, color: PALETTE.ledOn, transparent: true, opacity: 0, depthWrite: false }));
+    this.halo.rotation.x = -Math.PI / 2;
+    this.halo.position.y = 0.012;
+
+    g.add(base, dome, this.glow, this.halo);
+    for (const m of [base, dome]) {
+      m.userData.pick = { kind: 'led', target: this };
+      pickables.push(m);
+    }
+
+    const cap = opts.compact ? '' : `<span class="cap">${caption}</span>`;
+    this.tag = makeTag('out', `<span class="nm">${fmtName(name)}</span>${cap}<span class="bit">0</span>`);
+    this.tag.position.set(0.75, 0.3, 0);
+    this.tag.center.set(-0.08, 0.5);              // ancrée par son bord gauche, à droite de la LED
+    g.add(this.tag);
+  }
+  get pin() { return this.pinTop ? [this.x, this.z - 0.45] : [this.x - 0.45, this.z]; }
+  get sink() { return (v) => this.receive(v); }
+  receive(v) {
+    this.value = v;
+    this.tag.element.classList.toggle('on', !!v);
+    this.tag.element.querySelector('.bit').textContent = v;
+    ui.onCircuitChange(this.circuit);
+  }
+  update(dt) {
+    this.level += (this.value - this.level) * Math.min(1, dt * 10);
+    this.domeMat.color.lerpColors(COL.ledOff, COL.ledOn, this.level);
+    this.domeMat.emissiveIntensity = this.level * 1.7;
+    this.glow.material.opacity = this.level * 0.8;
+    this.halo.material.opacity = this.level * 0.55;
+  }
+}
+
+/* ===========================================================================
+ * 8. CIRCUIT : plaque + composants + câblage
+ * ======================================================================== */
+class Circuit {
+  constructor(id, meta, offsetX, board, offsetZ = 0) {
+    this.id = id; this.meta = meta; this.board = board;
+    this.group = new THREE.Group();
+    this.group.position.set(offsetX, 0, offsetZ);
+    scene.add(this.group);
+    this.inputs = []; this.inputByName = {}; this.outputs = []; this.outputMap = {};
+    this.gates = []; this.nets = []; this.chips = []; this.extraTags = [];
+    this.makeBoard();
+    // Zone occupée (pour cadrer la caméra), en coordonnées monde
+    this.bounds = new THREE.Box3(
+      new V3(board.minX + offsetX - 1.6, 0, board.minZ + offsetZ),
+      new V3(board.maxX + offsetX + 1.6, 0.7, board.maxZ + offsetZ)
+    );
+  }
+  makeBoard() {
+    const b = this.board;
+    const w = b.maxX - b.minX, d = b.maxZ - b.minZ;
+    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    const slab = new THREE.Mesh(new RoundedBoxGeometry(w, 0.3, d, 4, 0.14), MAT.board);
+    slab.position.set(cx, -0.15, cz);
+    slab.castShadow = slab.receiveShadow = true;
+    this.texPlain = makeBoardTexture(b, false);
+    this.texOutlined = b.outlines ? makeBoardTexture(b, true) : this.texPlain;
+    this.printMat = new THREE.MeshStandardMaterial({ map: this.texOutlined, roughness: 0.88 });
+    const print = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.32, d - 0.32), this.printMat);
+    print.rotation.x = -Math.PI / 2;
+    print.position.set(cx, 0.004, cz);
+    print.receiveShadow = true;
+    this.group.add(slab, print);
+  }
+  setOutlines(on) { this.printMat.map = on ? this.texOutlined : this.texPlain; }
+  addInput(name, x, z, opts) {
+    const s = new InputSwitch(this, name, x, z, opts);
+    this.inputs.push(s); this.inputByName[name] = s; return s;
+  }
+  addOutput(name, caption, x, z, opts) {
+    const o = new OutputLED(this, name, caption, x, z, opts);
+    this.outputs.push(o); this.outputMap[name] = o; return o;
+  }
+  addGate(type, x, z, opts) { const gt = new Gate(this, type, x, z, opts); this.gates.push(gt); return gt; }
+
+  // Petite étiquette qui affiche la valeur d'un fil (ex. une retenue)
+  addChip(net, html, pos) {
+    const el = document.createElement('div');
+    el.className = 'chip';
+    el.innerHTML = `${html} = <b>0</b>`;
+    const chip = new CSS2DObject(el);
+    chip.position.set(...pos);
+    chip.center.set(0.5, 1);
+    this.group.add(chip);
+    this.chips.push(chip);
+    net.listeners.push((v) => { el.classList.toggle('on', !!v); el.querySelector('b').textContent = v; });
+  }
+
+  /**
+   * Crée un signal et son arbre de fils.
+   * segments : [{ pts: [[x,z(,y)], ...], parent: index du tronçon parent (ou absent), sink: fonction }]
+   * Chaque tronçon commence là où se termine son parent (embranchement).
+   */
+  addNet(label, driver, segments) {
+    const net = new Net(this, label);
+    const ends = [];
+    const childCount = segments.map(() => 0);
+    segments.forEach((s, i) => {
+      const parent = s.parent ?? -1;
+      const offset = parent >= 0 ? ends[parent] : 0;
+      const pts = s.pts.map(([x, z, y]) => new V3(x, y ?? WIRE_Y, z));
+      const w = new Wire(net, pts, offset, s.sink || null);
+      ends[i] = offset + w.length;
+      if (parent >= 0) childCount[parent]++;
+      net.wires.push(w);
+      this.group.add(w.mesh, w.packet);
+      pickables.push(w.mesh);
+    });
+    // Un point de connexion là où un tronçon se divise en plusieurs
+    segments.forEach((s, i) => {
+      if (childCount[i] >= 2) {
+        const [x, z, y] = s.pts[s.pts.length - 1];
+        const j = new Junction(net, new V3(x, y ?? WIRE_Y, z), ends[i]);
+        net.junctions.push(j);
+        this.group.add(j.mesh);
+      }
+    });
+    net.maxDist = Math.max(...ends);
+    if (driver instanceof InputSwitch) driver.net = net;
+    if (driver instanceof Gate) { driver.outNet = net; net.listeners.push((v) => driver.onOutput(v)); }
+    this.nets.push(net);
+    return net;
+  }
+
+  // Une porte NOT dont l'entrée vaut 0 a une sortie à 1 dès le départ
+  init() {
+    this.gates.filter((g) => g.type === 'NOT').forEach((g) => { g.output = 1; g.outNet.drive(1); });
+  }
+
+  get row() { return this.inputs.reduce((r, s) => r * 2 + s.value, 0); }
+  setRow(r) {
+    const n = this.inputs.length;
+    this.inputs.forEach((s, i) => s.set((r >> (n - 1 - i)) & 1));
+  }
+  busy() { return sim.pending(this) || this.nets.some((n) => n.animating); }
+  update(dt) {
+    this.nets.forEach((n) => n.update());
+    this.gates.forEach((g) => g.update(dt));
+    this.inputs.forEach((s) => s.update(dt));
+    this.outputs.forEach((o) => o.update(dt));
+  }
+}
+
+/* ===========================================================================
+ * 9. DESCRIPTION PÉDAGOGIQUE DES CIRCUITS (panneau)
+ * ======================================================================== */
+const v = (x) => `<span class="v${x}">${x}</span>`;
+const res = (x) => `<span class="res${x ? ' on' : ''}">${x}</span>`;
+const eq = (lhs, formula, subst, r) =>
+  `<div class="eq"><div><span class="lhs">${lhs}</span> = ${formula}</div><div class="sub">= ${subst} = ${res(r)}</div></div>`;
+
+const META = {
+  mux: {
+    lead: 'Un <b>multiplexeur</b> choisit une valeur parmi deux. Le bit de contrôle <b>Op</b> décide : quand <b>Op = 0</b>, Z prend la valeur de <b>A</b> ; quand <b>Op = 1</b>, Z prend la valeur de <b>B</b>. Chaque porte AND est un <b>filtre</b> : elle laisse passer son signal seulement si son entrée de contrôle vaut 1.',
+    keys: ['a', 'b', 'p'],
+    outOrder: ['Z'],
+    outCaption: { Z: 'sortie' },
+    expected: ([A, B, Op]) => ({ Z: Op ? B : A }),
+    equations: ([A, B, Op]) =>
+      eq('A · NON Op', 'A ET (NON Op)', `${v(A)} · ${v(1 - Op)}`, A & (1 - Op)) +
+      eq('B · Op', 'B ET Op', `${v(B)} · ${v(Op)}`, B & Op) +
+      eq('Z', '(A · NON Op) + (B · Op)', `${v(A & (1 - Op))} + ${v(B & Op)}`, Op ? B : A),
+    reading: ([A, B, Op], exp) =>
+      `<div class="calc">Op = <b>${Op}</b> → Z prend la valeur de <b>${Op ? 'B' : 'A'}</b> =&nbsp;<b>${exp.Z}</b></div>`
+  },
+  alu: {
+    lead: 'Le <b>OU</b> et le <b>ET</b> calculent en même temps. Le multiplexeur choisit lequel des deux résultats arrive en Z : <b>Op = 0</b> donne X OU Y, <b>Op = 1</b> donne X ET Y. Une seule sortie, plusieurs opérations possibles : c\'est le principe de l\'ALU.',
+    keys: ['x', 'y', 'p'],
+    outOrder: ['Z'],
+    outCaption: { Z: 'résultat' },
+    expected: ([X, Y, Op]) => ({ Z: Op ? X & Y : X | Y }),
+    equations: ([X, Y, Op]) =>
+      eq('X + Y', 'X OU Y', `${v(X)} + ${v(Y)}`, X | Y) +
+      eq('X · Y', 'X ET Y', `${v(X)} · ${v(Y)}`, X & Y) +
+      eq('Z', '(X+Y) · NON Op + (X·Y) · Op', `${v(X | Y)} · ${v(1 - Op)} + ${v(X & Y)} · ${v(Op)}`, Op ? X & Y : X | Y),
+    reading: ([X, Y, Op], exp) =>
+      `<div class="calc">Op = <b>${Op}</b> → on garde le <b>${Op ? 'ET' : 'OU'}</b> : ${X} ${Op ? 'ET' : 'OU'} ${Y} =&nbsp;<b>${exp.Z}</b></div>`
+  }
+};
+
+/* ---------------------------------------------------------------------------
+ * 9a. MULTIPLEXEUR À 2 ENTRÉES :  Z = (A · NON Op) + (B · Op)
+ *     Deux portes AND servent de « filtres » : celui de A est ouvert quand Op = 0,
+ *     celui de B quand Op = 1. La porte OR réunit ce qui passe.
+ * ------------------------------------------------------------------------ */
+function buildMux() {
+  const c = new Circuit('mux', META.mux, 0, {
+    minX: -7.7, maxX: 13.3, minZ: -4.8, maxZ: 4.3, titleZ: -4.15,
+    title: 'MULTIPLEXEUR', subtitle: 'choisit A ou B · 1 NOT + 2 AND + 1 OR',
+    outlines: [
+      { x0: 0.35, x1: 4.0, z0: -3.5, z1: -0.8, label: 'filtre de A' },
+      { x0: 0.35, x1: 4.0, z0: 0.8, z1: 3.5, label: 'filtre de B' }
+    ]
+  });
+  const A = c.addInput('A', -6.2, -2.65);
+  const B = c.addInput('B', -6.2, 2.65);
+  const Op = c.addInput('Op', -6.2, 0);
+
+  const not = c.addGate('NOT', -2.0, 0, { expr: 'NON Op', role: 'inverse Op : elle vaut <b>1</b> quand Op = 0, et <b>0</b> quand Op = 1' });
+  const fa = c.addGate('AND', 2.2, -2.2, { expr: 'A · NON Op', filter: 1, role: 'est le <b>filtre de A</b> : elle laisse passer A seulement quand Op = 0' });
+  const fb = c.addGate('AND', 2.2, 2.2, { expr: 'B · Op', filter: 0, role: 'est le <b>filtre de B</b> : elle laisse passer B seulement quand Op = 1' });
+  const or = c.addGate('OR', 7.5, 0, { expr: '(A·NON Op) + (B·Op)', role: 'réunit ce qui passe : un seul filtre est ouvert, donc <b>Z</b> prend la valeur de A ou de B' });
+  const Z = c.addOutput('Z', 'sortie', 11.8, 0);
+
+  c.addNet('A', A, [{ pts: [A.out, fa.pin(0)], sink: fa.sink(0) }]);
+  c.addNet('B', B, [{ pts: [B.out, fb.pin(1)], sink: fb.sink(1) }]);
+  c.addNet('Op', Op, [
+    { pts: [Op.out, [-4.5, 0]] },
+    { parent: 0, pts: [[-4.5, 0], not.pin(0)], sink: not.sink(0) },
+    { parent: 0, pts: [[-4.5, 0], [-4.5, 1.75], fb.pin(0)], sink: fb.sink(0) }
+  ]);
+  c.addNet('NON Op', not, [{ pts: [not.out, [0.0, 0], [0.0, -1.75], fa.pin(1)], sink: fa.sink(1) }]);
+  c.addNet('A·NON Op', fa, [{ pts: [fa.out, [5.3, -2.2], [5.3, -0.45], or.pin(0)], sink: or.sink(0) }]);
+  c.addNet('B·Op', fb, [{ pts: [fb.out, [5.3, 2.2], [5.3, 0.45], or.pin(1)], sink: or.sink(1) }]);
+  c.addNet('Z', or, [{ pts: [or.out, Z.pin], sink: Z.sink }]);
+  c.init();
+  return c;
+}
+
+/* ---------------------------------------------------------------------------
+ * 9b. CIRCUIT AVEC SÉLECTEUR : le OU et le ET calculent en permanence,
+ *     le multiplexeur choisit lequel des deux arrive en Z.
+ * ------------------------------------------------------------------------ */
+function buildAluChoice() {
+  const c = new Circuit('alu', META.alu, 0, {
+    minX: -7.7, maxX: 19.7, minZ: -4.8, maxZ: 5.4, titleZ: -4.15,
+    title: 'CIRCUIT AVEC SÉLECTEUR', subtitle: 'le OU et le ET calculent · Op choisit le résultat',
+    outlines: [
+      { x0: 7.25, x1: 10.75, z0: -3.5, z1: -0.8, label: 'filtre du OU' },
+      { x0: 7.25, x1: 10.75, z0: 0.8, z1: 3.5, label: 'filtre du ET' }
+    ]
+  }, 15);
+  const X = c.addInput('X', -6.2, -2.15);
+  const Y = c.addInput('Y', -6.2, 2.15);
+  const Op = c.addInput('Op', -6.2, 4.4);
+
+  const or1 = c.addGate('OR', 0, -1.7, { expr: 'X + Y', chip: 'X+Y', role: 'calcule <b>X OU Y</b>, en permanence' });
+  const and1 = c.addGate('AND', 0, 1.7, { expr: 'X · Y', chip: 'X·Y', role: 'calcule <b>X ET Y</b>, en permanence' });
+  const not = c.addGate('NOT', 5.2, 0, { expr: 'NON Op', role: 'inverse Op : elle vaut <b>1</b> quand Op = 0, et <b>0</b> quand Op = 1' });
+  const fa = c.addGate('AND', 9.0, -2.2, { expr: '(X+Y) · NON Op', filter: 1, role: 'est le <b>filtre du OU</b> : ouvert quand Op = 0' });
+  const fb = c.addGate('AND', 9.0, 2.2, { expr: '(X·Y) · Op', filter: 0, role: 'est le <b>filtre du ET</b> : ouvert quand Op = 1' });
+  const or2 = c.addGate('OR', 14.0, 0, { expr: 'choix du résultat', role: 'réunit ce qui passe : <b>Z</b> vaut le OU (Op = 0) ou le ET (Op = 1)' });
+  const Z = c.addOutput('Z', 'résultat', 18.3, 0);
+
+  c.addNet('X', X, [
+    { pts: [X.out, [-4.0, -2.15]] },
+    { parent: 0, pts: [[-4.0, -2.15], or1.pin(0)], sink: or1.sink(0) },
+    { parent: 0, pts: [[-4.0, -2.15], [-4.0, 1.25], ...hopX(-3.0, 1.25), and1.pin(0)], sink: and1.sink(0) }
+  ]);
+  c.addNet('Y', Y, [
+    { pts: [Y.out, [-3.0, 2.15]] },
+    { parent: 0, pts: [[-3.0, 2.15], and1.pin(1)], sink: and1.sink(1) },
+    { parent: 0, pts: [[-3.0, 2.15], [-3.0, -1.25], or1.pin(1)], sink: or1.sink(1) }
+  ]);
+  c.addNet('Op', Op, [
+    { pts: [Op.out, [3.3, 4.4], [3.3, 3.5]] },
+    { parent: 0, pts: [[3.3, 3.5], [6.9, 3.5], ...hopZ(6.9, 2.65, -1), [6.9, 1.75], fb.pin(0)], sink: fb.sink(0) },
+    { parent: 0, pts: [[3.3, 3.5], ...hopZ(3.3, 1.7, -1), [3.3, 0], not.pin(0)], sink: not.sink(0) }
+  ]);
+  c.addNet('X+Y', or1, [{ pts: [or1.out, [3.8, -1.7], [3.8, -2.65], fa.pin(0)], sink: fa.sink(0) }]);
+  c.addNet('X·Y', and1, [{ pts: [and1.out, [3.8, 1.7], [3.8, 2.65], fb.pin(1)], sink: fb.sink(1) }]);
+  c.addNet('NON Op', not, [{ pts: [not.out, [7.1, 0], [7.1, -1.75], fa.pin(1)], sink: fa.sink(1) }]);
+  c.addNet('(X+Y)·NON Op', fa, [{ pts: [fa.out, [12.0, -2.2], [12.0, -0.45], or2.pin(0)], sink: or2.sink(0) }]);
+  c.addNet('(X·Y)·Op', fb, [{ pts: [fb.out, [12.0, 2.2], [12.0, 0.45], or2.pin(1)], sink: or2.sink(1) }]);
+  c.addNet('Z', or2, [{ pts: [or2.out, Z.pin], sink: Z.sink }]);
+  c.init();
+  return c;
+}
+
+/* ===========================================================================
+ * 10. INTERFACE (panneau latéral)
+ * ======================================================================== */
+const $ = (id) => document.getElementById(id);
+const ui = {
+  active: null,
+  lastBusy: null,
+  els: {
+    lead: $('lead'), inputs: $('inputs'), outputs: $('outputs'), reading: $('reading'),
+    equations: $('equations'), truth: $('truth')
+  },
+
+  // Construit le panneau pour le circuit actif
+  setCircuit(c) {
+    this.active = c;
+    document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.circuit === c.id)));
+    this.els.lead.innerHTML = c.meta.lead;
+    this.build(c);
+
+    const keys = c.meta.keys.map((k) => `<kbd>${k.toUpperCase()}</kbd>`).join(' ');
+    $('hintKeys').innerHTML = keys;
+    $('keysInputs').innerHTML = `${keys} basculer les entrées · `;
+
+    const hasChips = c.chips.length > 0;
+    $('chkInterWrap').classList.toggle('disabled', !hasChips);
+    $('chkInter').disabled = !hasChips;
+
+    this.lastBusy = null;
+    this.refresh();
+  },
+
+  build(c) {
+    const e = this.els;
+    e.inputs.innerHTML = c.inputs.map((s, i) =>
+      `<button class="io in" data-i="${i}" aria-pressed="false" title="Basculer ${s.name}">
+         <span class="nm">${fmtName(s.name)}</span><span class="track"><span class="knob"></span></span><span class="bit">0</span>
+       </button>`).join('');
+    e.inputs.querySelectorAll('button').forEach((b) =>
+      b.addEventListener('click', () => { stopAuto(); c.inputs[+b.dataset.i].toggle(); }));
+
+    e.outputs.innerHTML = c.meta.outOrder.map((n) =>
+      `<div class="io out" data-o="${n}"><span class="led"></span>
+         <span class="nm">${fmtName(n)}<small>${c.meta.outCaption[n]}</small></span><span class="bit">0</span></div>`).join('');
+
+    // Table de vérité
+    const n = c.inputs.length;
+    let html = '<thead><tr>' +
+      c.inputs.map((s) => `<th>${fmtName(s.name)}</th>`).join('') +
+      c.meta.outOrder.map((o, k) => `<th class="o${k === 0 ? ' sep' : ''}">${fmtName(o)}</th>`).join('') +
+      '</tr></thead><tbody>';
+    for (let r = 0; r < 1 << n; r++) {
+      const bits = [...Array(n)].map((_, i) => (r >> (n - 1 - i)) & 1);
+      const exp = c.meta.expected(bits);
+      html += `<tr data-r="${r}">` +
+        bits.map((b) => `<td class="i${b ? ' one' : ''}">${b}</td>`).join('') +
+        c.meta.outOrder.map((o, k) => `<td class="o${exp[o] ? ' one' : ''}${k === 0 ? ' sep' : ''}">${exp[o]}</td>`).join('') +
+        '</tr>';
+    }
+    e.truth.innerHTML = html + '</tbody>';
+    e.truth.querySelectorAll('tbody tr').forEach((tr) =>
+      tr.addEventListener('click', () => { stopAuto(); c.setRow(+tr.dataset.r); }));
+  },
+
+  onCircuitChange(c) { if (c === this.active) this.refresh(); },
+
+  // Met à jour toutes les valeurs affichées
+  refresh() {
+    const c = this.active;
+    if (!c) return;
+    const e = this.els;
+    const bits = c.inputs.map((s) => s.value);
+
+    e.inputs.querySelectorAll('.io').forEach((el, i) => {
+      el.classList.toggle('on', !!bits[i]);
+      el.setAttribute('aria-pressed', String(!!bits[i]));
+      el.querySelector('.bit').textContent = bits[i];
+    });
+    c.meta.outOrder.forEach((n) => {
+      const val = c.outputMap[n].value;
+      const el = e.outputs.querySelector(`[data-o="${n}"]`);
+      el.classList.toggle('on', !!val);
+      el.querySelector('.bit').textContent = val;
+    });
+
+    const exp = c.meta.expected(bits);
+    const shown = c.meta.outOrder.map((o) => c.outputMap[o].value);
+    const match = c.meta.outOrder.every((o) => c.outputMap[o].value === exp[o]);
+    const busy = c.busy();
+    e.reading.innerHTML =
+      c.meta.reading(bits, exp) +
+      `<div class="shown ${match && !busy ? 'ok' : ''}">${busy
+        ? 'Le signal traverse encore les portes…'
+        : `Le circuit affiche Z = ${shown.join(' ')} ${match ? '✓' : ''}`}</div>`;
+
+    e.equations.innerHTML = c.meta.equations(bits);
+
+    const row = c.row;
+    e.truth.querySelectorAll('tbody tr').forEach((tr, i) => tr.classList.toggle('current', i === row));
+  },
+
+  // Appelé à chaque image : état « propagation / stable »
+  tick() {
+    const c = this.active;
+    if (!c) return;
+    const busy = c.busy();
+    if (busy !== this.lastBusy) {
+      this.lastBusy = busy;
+      document.querySelectorAll('.status').forEach((st) => {
+        st.textContent = busy ? 'propagation…' : 'stable';
+        st.classList.toggle('busy', busy);
+      });
+      this.refresh();
+    }
+  }
+};
+
+/* ===========================================================================
+ * 11. CONSTRUCTION DES CIRCUITS
+ * ======================================================================== */
+const circuits = { mux: buildMux(), alu: buildAluChoice() };
+
+/* ===========================================================================
+ * 12. CAMÉRA : cadrage automatique et transitions douces
+ * ======================================================================== */
+const VIEW_DIR = new V3(-0.12, 1.15, 1.0).normalize();   // légèrement de biais, vue plongeante
+// Écran en portrait (téléphone) : on regarde depuis la gauche, le signal monte de bas en haut
+const VIEW_DIR_PORTRAIT = new V3(-1.0, 1.3, 0.12).normalize();
+const isPortrait = () => camera.aspect < 0.9;
+const viewDir = () => (isPortrait() ? VIEW_DIR_PORTRAIT : VIEW_DIR);
+// En portrait, les inscriptions des portes tournent et les étiquettes se placent
+// au-dessus / en dessous des composants pour rester lisibles
+function orientForAspect() {
+  const portrait = isPortrait();
+  for (const c of Object.values(circuits)) {
+    c.gates.forEach((g) => { g.label.rotation.z = portrait ? -Math.PI / 2 : 0; });
+    c.inputs.forEach((s) => {
+      if (!portrait) { s.tag.position.set(-0.95, 0.3, 0); s.tag.center.set(1.08, 0.5); return; }
+      s.tag.position.set(-1.0, 0.3, 0);
+      s.tag.center.set(0.5, 0);
+    });
+    c.outputs.forEach((o) => { o.tag.center.set(portrait ? 0.97 : -0.08, portrait ? 1 : 0.5); });
+  }
+}
+let viewMode = 'mux';
+
+// Cherche la position de caméra qui cadre au plus près la boîte « box »
+// (recherche par dichotomie sur la distance, puis recentrage de la cible).
+const _fitCam = new THREE.PerspectiveCamera();
+function viewFor(box) {
+  _fitCam.copy(camera);
+  const dir = viewDir();
+  const corners = [];
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(new V3(x, y, z));
+  const mx = 0.9, my = 0.78;                    // marges (NDC) : place pour la barre d'outils et l'aide
+  const target = box.getCenter(new V3()).setY(0);
+  const place = (dist) => {
+    _fitCam.position.copy(target).addScaledVector(dir, dist);
+    _fitCam.lookAt(target);
+    _fitCam.updateMatrixWorld();
+  };
+  const p = new V3();
+  let dist = 30;
+  for (let iter = 0; iter < 3; iter++) {
+    let lo = 2, hi = 250;
+    for (let k = 0; k < 32; k++) {
+      const mid = (lo + hi) / 2;
+      place(mid);
+      const fits = corners.every((c) => { p.copy(c).project(_fitCam); return Math.abs(p.x) <= mx && Math.abs(p.y) <= my; });
+      if (fits) hi = mid; else lo = mid;
+    }
+    dist = hi;
+    place(dist);
+    // Recentrage : le centre de l'image doit tomber au milieu de la boîte projetée
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const c of corners) { p.copy(c).project(_fitCam); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((x0 + x1) / 2, (y0 + y1) / 2), _fitCam);
+    const hit = ray.ray.intersectPlane(new THREE.Plane(new V3(0, 1, 0), 0), new V3());
+    if (hit) target.copy(hit);
+  }
+  return { target, position: target.clone().addScaledVector(dir, dist) };
+}
+function currentBox() {
+  if (viewMode === 'overview') return circuits.mux.bounds.clone().union(circuits.alu.bounds);
+  return circuits[viewMode].bounds;
+}
+
+// On n'affiche que le circuit regardé (tous en vue d'ensemble) : la scène reste lisible.
+// keepActive : pendant un déplacement de caméra, on garde aussi le circuit de départ.
+function updateLabelVisibility(keepActive = false) {
+  for (const c of Object.values(circuits)) {
+    const shown = viewMode === 'overview' || viewMode === c.id;
+    if (shown) c.group.visible = true;
+    else if (!keepActive) c.group.visible = false;
+    c.chips.forEach((ch) => { ch.visible = $('chkInter').checked; });
+  }
+}
+
+const tween = { active: false, t: 0, dur: 1, p0: new V3(), p1: new V3(), t0: new V3(), t1: new V3() };
+function flyTo(view, dur = 1.1) {
+  tween.p0.copy(camera.position); tween.t0.copy(controls.target);
+  tween.p1.copy(view.position); tween.t1.copy(view.target);
+  tween.t = 0; tween.dur = dur; tween.active = true;
+}
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+controls.addEventListener('start', () => {   // l'utilisateur reprend la main
+  if (tween.active) { tween.active = false; updateLabelVisibility(); }
+});
+
+function selectCircuit(id, { fly = true } = {}) {
+  ui.setCircuit(circuits[id]);
+  if (fly) { viewMode = id; flyTo(viewFor(currentBox())); }
+  $('btnOverview').setAttribute('aria-pressed', String(viewMode === 'overview'));
+  updateLabelVisibility(true);
+}
+
+/* ===========================================================================
+ * 13. INTERACTIONS : clic sur les objets 3D, survol, clavier, boutons
+ * ======================================================================== */
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const tooltip = $('tooltip');
+let downPos = null;
+let hovered = null;
+let lastMove = null;
+
+function pick(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  pointer.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+  const hit = raycaster.intersectObjects(pickables, false).find((h) => shown(h.object));
+  return hit ? hit.object.userData.pick : null;
+}
+
+const bitSpan = (x) => `<span class="k${x}">${x}</span>`;
+function tooltipHTML(p) {
+  const t = p.target;
+  if (p.kind === 'switch') {
+    return `<div class="t">Entrée ${fmtName(t.name)} = ${bitSpan(t.value)}</div>Clic pour basculer l'interrupteur (0 ↔ 1).`;
+  }
+  if (p.kind === 'led') {
+    return `<div class="t">Sortie ${fmtName(t.name)} = ${bitSpan(t.value)}</div>${t.caption ? t.caption[0].toUpperCase() + t.caption.slice(1) + '. ' : ''}La lampe s'allume en vert quand la sortie vaut 1.`;
+  }
+  if (p.kind === 'gate') {
+    const info = GATE_INFO[t.type];
+    const ins = t.type === 'NOT' ? `Entrée : ${bitSpan(t.inputs[0])}` : `Entrées : ${bitSpan(t.inputs[0])} et ${bitSpan(t.inputs[1])}`;
+    return `<div class="t">Porte ${info.fr}</div>${info.rule}<br>Ici, elle ${t.opts.role}.<br>` +
+      `${ins} → sortie : ${bitSpan(t.output)}`;
+  }
+  if (p.kind === 'wire') {
+    return `<div class="t">Fil « ${fmtName(t.label)} » = ${bitSpan(t.value)}</div>${t.value ? 'Orange : le fil transporte un 1.' : 'Gris foncé : le fil transporte un 0.'}`;
+  }
+  return '';
+}
+
+function updateHover() {
+  if (!lastMove) return;
+  const { x, y } = lastMove;
+  lastMove = null;
+  const p = pick(x, y);
+  if (hovered && hovered.kind === 'switch') hovered.target.hover = false;
+  hovered = p;
+  if (p && p.kind === 'switch') p.target.hover = true;
+  renderer.domElement.style.cursor = p && p.kind === 'switch' ? 'pointer' : '';
+  if (p) {
+    const r = viewport.getBoundingClientRect();
+    tooltip.innerHTML = tooltipHTML(p);
+    const tx = Math.min(x - r.left, r.width - 290);
+    tooltip.style.left = tx + 'px';
+    tooltip.style.top = Math.min(y - r.top, r.height - 120) + 'px';
+    tooltip.classList.add('show');
+  } else {
+    tooltip.classList.remove('show');
+  }
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downPos) return;
+  const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+  downPos = null;
+  if (moved > 6) return;                       // c'était une rotation, pas un clic
+  const p = pick(e.clientX, e.clientY);
+  if (p && p.kind === 'switch') {
+    stopAuto();
+    const c = p.target.circuit;
+    if (ui.active !== c) selectCircuit(c.id, { fly: viewMode !== 'overview' });
+    p.target.toggle();
+    lastMove = { x: e.clientX, y: e.clientY };
+  }
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return;
+  lastMove = { x: e.clientX, y: e.clientY };
+});
+renderer.domElement.addEventListener('pointerleave', () => {
+  tooltip.classList.remove('show');
+  if (hovered && hovered.kind === 'switch') hovered.target.hover = false;
+  hovered = null;
+});
+
+// Onglets
+document.querySelectorAll('.tabs button').forEach((b) =>
+  b.addEventListener('click', () => { stopAuto(); selectCircuit(b.dataset.circuit); }));
+
+// Boutons de vue
+$('btnOverview').addEventListener('click', () => {
+  viewMode = viewMode === 'overview' ? ui.active.id : 'overview';
+  $('btnOverview').setAttribute('aria-pressed', String(viewMode === 'overview'));
+  updateLabelVisibility(true);
+  flyTo(viewFor(currentBox()));
+});
+$('btnRecenter').addEventListener('click', () => flyTo(viewFor(currentBox())));
+
+// Vitesse de simulation
+$('speed').addEventListener('input', (e) => {
+  sim.rate = parseFloat(e.target.value);
+  $('speedOut').textContent = '×' + sim.rate;
+});
+
+// Options d'affichage
+$('chkInter').addEventListener('change', () => updateLabelVisibility(tween.active));
+$('chkBlocks').addEventListener('change', (e) => Object.values(circuits).forEach((c) => c.setOutlines(e.target.checked)));
+
+// Remise à zéro
+document.querySelectorAll('.js-reset').forEach((b) => b.addEventListener('click', () => { stopAuto(); ui.active.setRow(0); }));
+
+// Parcours automatique de la table de vérité (pratique en classe)
+const auto = { on: false, idle: 0 };
+function syncAutoButtons() {
+  document.querySelectorAll('.js-auto').forEach((b) => {
+    b.setAttribute('aria-pressed', String(auto.on));
+    b.textContent = auto.on ? '⏸ Arrêter' : b.dataset.label;
+  });
+}
+function stopAuto() { auto.on = false; syncAutoButtons(); }
+function toggleAuto() {
+  if (auto.on) return stopAuto();
+  auto.on = true; auto.idle = 0.6;
+  syncAutoButtons();
+}
+document.querySelectorAll('.js-auto').forEach((b) => b.addEventListener('click', toggleAuto));
+function updateAuto(dt) {
+  if (!auto.on) return;
+  const c = ui.active;
+  if (c.busy()) { auto.idle = 0; return; }
+  auto.idle += dt;
+  if (auto.idle > 1.4) {
+    auto.idle = 0;
+    c.setRow((c.row + 1) % (1 << c.inputs.length));
+  }
+}
+
+// Raccourcis clavier
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.matches('input, textarea, select')) return;
+  const c = ui.active;
+  const k = e.key.toLowerCase();
+  const i = c.meta.keys.indexOf(k);
+  if (i >= 0) { stopAuto(); c.inputs[i].toggle(); }
+  else if (k === '1') { stopAuto(); selectCircuit('mux'); }
+  else if (k === '2') { stopAuto(); selectCircuit('alu'); }
+  else if (k === 'o') { $('btnOverview').click(); }
+  else if (k === 'r') { $('btnRecenter').click(); }
+  else if (k === ' ' && !e.target.matches('button')) { e.preventDefault(); toggleAuto(); }
+});
+
+/* ===========================================================================
+ * 14. REDIMENSIONNEMENT (mise en page responsive)
+ * ======================================================================== */
+function resize() {
+  const w = viewport.clientWidth, h = viewport.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h);
+  labelRenderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(() => {
+  const wasPortrait = isPortrait(), before = camera.aspect;
+  resize();
+  orientForAspect();
+  // Si le format change beaucoup (rotation d'écran…), on recadre
+  if ((wasPortrait !== isPortrait() || Math.abs(before - camera.aspect) > 0.25) && !tween.active) flyTo(viewFor(currentBox()), 0.6);
+}).observe(viewport);
+resize();
+orientForAspect();
+
+/* ===========================================================================
+ * 15. BOUCLE D'ANIMATION
+ * ======================================================================== */
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+
+  sim.advance(dt);
+  updateAuto(dt);
+  for (const c of Object.values(circuits)) c.update(dt);
+  ui.tick();
+  updateHover();
+
+  if (tween.active) {
+    tween.t = Math.min(1, tween.t + dt / tween.dur);
+    const k = ease(tween.t);
+    camera.position.lerpVectors(tween.p0, tween.p1, k);
+    controls.target.lerpVectors(tween.t0, tween.t1, k);
+    if (tween.t >= 1) { tween.active = false; updateLabelVisibility(); }
+  }
+  controls.update();
+
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+
+// Démarrage : vue d'ensemble, puis zoom sur le demi-additionneur
+viewMode = 'overview';
+const startView = viewFor(currentBox());
+camera.position.copy(startView.position).addScaledVector(viewDir(), 14);
+controls.target.copy(startView.target);
+ui.setCircuit(circuits.mux);
+renderer.setAnimationLoop(loop);
+setTimeout(() => selectCircuit('mux'), 700);
+
+$('loading').remove();
+window.__muxReady = true;
+
+// Accès depuis la console du navigateur (expérimentation, tests)
+window.muxDemo = { sim, circuits, ui, selectCircuit, camera, controls, tween };
+</script>
+</body>
+</html>
